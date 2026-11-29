@@ -88,11 +88,16 @@
             <div id="userView" class="guidance-view">
                 <div class="guidance-header">
                     <h2>Schedule a Guidance Counselling Session</h2>
-                    <p class="guidance-subtitle">Book an appointment with our guidance counsellors. We'll send a confirmation to your Gordon College email.</p>
+                    <p class="guidance-subtitle">Reserve a slot with our guidance counsellors. This is a reservation only — your actual session is face-to-face at the Guidance Office.</p>
+                </div>
+
+                <div id="activeBookingNotice" class="active-booking-notice hidden">
+                    <strong>You already have a counselling session booked.</strong>
+                    <p>You can only have one active booking at a time. If you need to change it, cancel your current session below (a reason is required) and then book a new one.</p>
                 </div>
 
                 <div class="guidance-card">
-                    <div class="form-section">
+                    <div class="form-section" id="bookingFormSection">
                         <h3>Select Available Date</h3>
                         <p class="form-hint">Choose a date that works best for you. Sessions are available Monday through Friday.</p>
 
@@ -135,8 +140,8 @@
 
                         <div class="confirmation-section">
                             <label class="checkbox-label">
-                                <input type="checkbox" id="emailConfirmation" required>
-                                <span>Send confirmation to my Gordon College email</span>
+                                <input type="checkbox" id="bookingConfirm" required>
+                                <span>I understand this schedule is only a reservation. I will go to the Guidance Office (Room 125, Main Building) in person for the actual session, and I will arrive at least 10 minutes before my scheduled time.</span>
                             </label>
                         </div>
 
@@ -150,13 +155,19 @@
                                 <strong>Location:</strong> Guidance Office, Room 125, Main Building
                             </li>
                             <li>
+                                <strong>Reservation only:</strong> Booking online reserves your slot — the actual session is face-to-face. Please arrive at least <strong>10 minutes early</strong>.
+                            </li>
+                            <li>
                                 <strong>Duration:</strong> Each session lasts approximately 30 - 60 minutes
                             </li>
                             <li>
-                                <strong>Confirmation:</strong> You'll receive an email confirmation at your Gordon College email address
+                                <strong>Confirmation:</strong> You'll be notified in-app once an admin approves your request
                             </li>
                             <li>
-                                <strong>Cancellation:</strong> Please cancel at least 24 hours in advance if you cannot attend
+                                <strong>Cancellation:</strong> You may cancel up to <strong>2 times</strong>, and only at least <strong>4 hours</strong> before your scheduled session. A reason is required.
+                            </li>
+                            <li>
+                                <strong>Walk-ins &amp; referrals:</strong> Students referred by a teacher or walking in may still reserve a slot online, or simply visit the Guidance Office during available hours.
                             </li>
                             <li>
                                 <strong>Confidentiality:</strong> All sessions are confidential
@@ -205,6 +216,10 @@
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line><line x1="9" y1="16" x2="10" y2="16"></line><line x1="14" y1="16" x2="15" y2="16"></line></svg>
                         <span>Set Availability</span>
                     </button>
+                    <button class="tab-btn" data-tab="audit">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                        <span>Audit Log</span>
+                    </button>
                 </div>
 
                 <!-- Bookings Tab -->
@@ -224,6 +239,35 @@
                             <button class="btn-add-date" id="addUnavailableDate">Add Date</button>
                         </div>
                         <div class="unavailable-list" id="adminUnavailableList"></div>
+
+                        <h3 style="margin-top:24px;">Block a Specific Time Slot</h3>
+                        <p class="form-hint">Block one time slot on a specific date (e.g. when the counsellor is in a meeting):</p>
+                        <div class="date-picker">
+                            <input type="date" id="unavailableTimeDate" min="">
+                            <select id="unavailableTimeSlot">
+                                <option value="">Select a time</option>
+                                <option value="09:00">9:00 AM - 10:00 AM</option>
+                                <option value="10:00">10:00 AM - 11:00 AM</option>
+                                <option value="11:00">11:00 AM - 12:00 PM</option>
+                                <option value="13:00">1:00 PM - 2:00 PM</option>
+                                <option value="14:00">2:00 PM - 3:00 PM</option>
+                                <option value="15:00">3:00 PM - 4:00 PM</option>
+                                <option value="16:00">4:00 PM - 5:00 PM</option>
+                            </select>
+                            <button class="btn-add-date" id="addUnavailableTime">Block Time</button>
+                        </div>
+                        <div class="unavailable-list" id="adminUnavailableTimesList"></div>
+                    </div>
+                </div>
+
+                <!-- Audit Log Tab -->
+                <div id="auditTab" class="tab-content">
+                    <div class="availability-form">
+                        <h3>Schedule Audit Log</h3>
+                        <p class="form-hint">Every booking action (created, approved, rejected, cancelled, completed, deleted) is recorded here.</p>
+                        <div id="auditLogList" class="audit-log-list">
+                            <p class="no-dates">Loading…</p>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -240,9 +284,50 @@
         </div>
         <div class="modal-body">
             <div class="success-icon">✓</div>
-            <p>Your guidance counselling session has been scheduled successfully.</p>
-            <p class="confirmation-details">A confirmation email will be sent to your Gordon College email address.</p>
+            <p>Your slot has been reserved and sent to the Guidance Office for approval. You will be notified in-app once approved — please go to the Guidance Office (Room 125, Main Building) in person and arrive at least 10 minutes early.</p>
             <button class="btn-primary" id="closeSuccessBtn">Got it</button>
+        </div>
+    </div>
+</div>
+
+<!-- Cancel Reason Modal -->
+<div id="cancelReasonModal" class="modal">
+    <div class="modal-content cancel-reason-modal">
+        <div class="modal-header">
+            <h2>Cancel Session</h2>
+            <button class="close-modal" id="closeCancelReasonModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p class="cancel-reason-note">Cancelling frees this slot for other students. Please tell us why you're cancelling — this is shared with the Guidance Office.</p>
+            <div class="form-group">
+                <label for="cancelReasonInput">Reason for cancelling *</label>
+                <textarea id="cancelReasonInput" rows="3" maxlength="500" placeholder="e.g. Schedule conflict, feeling better, found another resource…"></textarea>
+            </div>
+            <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+                <button type="button" class="btn-secondary" id="cancelReasonBackBtn">Keep Session</button>
+                <button type="button" class="btn-cancel" id="confirmCancelReasonBtn">Cancel Session</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Admin Reject Reason Modal -->
+<div id="adminRejectModal" class="modal">
+    <div class="modal-content cancel-reason-modal">
+        <div class="modal-header">
+            <h2>Reject Booking Request</h2>
+            <button class="close-modal" id="closeAdminRejectModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p class="cancel-reason-note">Rejecting frees this slot for other students. Please tell the student why their request was declined — this is sent to them in the notification.</p>
+            <div class="form-group">
+                <label for="adminRejectReasonInput">Reason for rejecting *</label>
+                <textarea id="adminRejectReasonInput" rows="3" maxlength="500" placeholder="e.g. Slot fully booked, outside office hours, please provide more details…"></textarea>
+            </div>
+            <div class="modal-actions" style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+                <button type="button" class="btn-secondary" id="adminRejectBackBtn">Keep Request</button>
+                <button type="button" class="btn-cancel" id="confirmAdminRejectBtn">Reject Request</button>
+            </div>
         </div>
     </div>
 </div>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="referrer" content="strict-origin-when-cross-origin"> 
 <meta name="theme-color" content="#098084">
 <title>GC FitShare</title>
 <link rel="icon" type="image/png" href="/ASSETS/LOGO%20ICON/GCFITSHARE.png">
@@ -97,10 +97,30 @@
 
     <footer>
         © 2026 GC FitShare |
-        <span class="link" onclick="openModal('terms')">Terms of Service</span> |
+        <a class="link" href="/HTML/9_Terms_Of_Agreement.html">Terms of Service</a> |
         <span class="link" onclick="openModal('privacy')">Privacy Policy</span>
     </footer>
 
+</div>
+
+<!-- TERMS GATE — must agree before logging in -->
+<div id="termsGate" class="terms-gate hidden">
+    <div class="terms-gate-card">
+        <img src="/ASSETS/LOGO ICON/GCFITSHARE.png" alt="GC FitShare" class="terms-gate-logo">
+        <h2>Terms of Agreement</h2>
+        <p class="terms-gate-sub">Please review and accept the Terms of Agreement before signing in.</p>
+        <div class="terms-gate-summary">
+            <p>By using GC FitShare you agree to our community rules:</p>
+            <ul>
+                <li>Share only appropriate, wellness-related content</li>
+                <li>No harassment, spam, or inappropriate material</li>
+                <li>Counselling bookings are reservations — sessions are face-to-face; max 2 cancellations with 4h notice</li>
+                <li>Experts must follow badge limits and conduct rules</li>
+            </ul>
+        </div>
+        <p class="terms-gate-full">Read the full <a href="/HTML/9_Terms_Of_Agreement.html" target="_blank" rel="noopener">Terms of Agreement</a> (opens in a new tab).</p>
+        <button type="button" id="termsAgreeBtn" class="terms-agree-btn">I Agree — Continue to Login</button>
+    </div>
 </div>
 
 <!-- MODALS -->

@@ -81,45 +81,60 @@
             <div class="top-bar-spacer"></div>
         </div>
 
-        <div class="community-container">
-            <div class="community-header">
-                <div>
-                    <h2>Community Feed</h2>
-                    <p class="community-subtitle">Articles and news curated for GC FitShare members. Subscribe to a channel to get notified when new stories arrive.</p>
-                </div>
-                <button type="button" class="btn-primary" id="shareArticleBtn">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" style="margin-right:6px;display:inline-block;vertical-align:-3px;"><path d="M12 5v14M5 12h14"></path></svg>
-                    Share Article
-                </button>
-            </div>
-
-            <!-- Channel tabs with subscribe toggles -->
-            <div class="channel-tabs" id="channelTabs"></div>
-
-            <!-- Articles -->
-            <div id="articlesList" class="articles-list">
-                <div class="loading-state">Loading articles…</div>
-            </div>
-
-            <!-- Admin-only RSS source manager -->
-            <div id="adminPanel" class="admin-panel" style="display:none;">
-                <div class="admin-panel-header">
+        <div class="community-layout">
+            <div class="community-main">
+                <div class="community-header">
                     <div>
-                        <h3>Auto-News Sources (RSS)</h3>
-                        <p class="form-hint">Add any RSS or Atom feed URL. The daily job imports new articles into the selected channel and notifies subscribers.</p>
+                        <h2>Community Feed</h2>
+                        <p class="community-subtitle">Articles and news curated for GC FitShare members. Subscribe to a channel to get notified when new stories arrive.</p>
                     </div>
-                    <button type="button" class="btn-secondary" id="fetchNowBtn">Fetch News Now</button>
+                    <button type="button" class="btn-primary" id="shareArticleBtn">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" style="margin-right:6px;display:inline-block;vertical-align:-3px;"><path d="M12 5v14M5 12h14"></path></svg>
+                        Share Article
+                    </button>
                 </div>
 
-                <form id="rssSourceForm" class="rss-source-form">
-                    <input type="text" id="rssName" placeholder="Source name (e.g. SciTechDaily)" maxlength="120">
-                    <select id="rssChannel" required></select>
-                    <input type="url" id="rssUrl" placeholder="https://example.com/rss.xml" required>
-                    <button type="submit" class="btn-primary">Add Source</button>
-                </form>
+                <!-- Article search — same style as Home Feed -->
+                <div class="community-search-wrap">
+                    <input type="text" id="articleSearch" class="community-search-input" placeholder="Search articles by title, summary, channel or source…" aria-label="Search articles" autocomplete="off">
+                    <button type="button" class="community-search-btn" tabindex="-1" aria-label="Search">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                    </button>
+                </div>
 
-                <div id="rssSourcesList" class="rss-sources-list"></div>
+                <!-- Channel tabs with subscribe toggles -->
+                <div class="channel-tabs" id="channelTabs"></div>
+
+                <!-- Articles -->
+                <div id="articlesList" class="articles-list">
+                    <div class="loading-state">Loading articles…</div>
+                </div>
+
+                <!-- Pagination -->
+                <div class="community-pagination" id="communityPagination"></div>
             </div>
+
+            <!-- Sidebar: admin RSS source manager -->
+            <aside class="community-sidebar" id="communitySidebar" style="display:none;">
+                <div id="adminPanel" class="admin-panel">
+                    <div class="admin-panel-header">
+                        <div>
+                            <h3>Auto-News Sources (RSS)</h3>
+                            <p class="form-hint">Add any RSS or Atom feed URL. The daily job imports new articles into the selected channel and notifies subscribers.</p>
+                        </div>
+                        <button type="button" class="btn-secondary" id="fetchNowBtn">Fetch News Now</button>
+                    </div>
+
+                    <form id="rssSourceForm" class="rss-source-form">
+                        <input type="text" id="rssName" placeholder="Source name (e.g. SciTechDaily)" maxlength="120">
+                        <select id="rssChannel" required></select>
+                        <input type="url" id="rssUrl" placeholder="https://example.com/rss.xml" required>
+                        <button type="submit" class="btn-primary">Add Source</button>
+                    </form>
+
+                    <div id="rssSourcesList" class="rss-sources-list"></div>
+                </div>
+            </aside>
         </div>
     </main>
 </div>

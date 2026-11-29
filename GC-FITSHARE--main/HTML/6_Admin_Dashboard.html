@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
+    <meta charset="UTF-8"> 
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">    
     <meta name="referrer" content="strict-origin-when-cross-origin"> 
     <meta name="theme-color" content="#098084">
@@ -194,8 +194,15 @@
                     <button class="btn-open-tool">Open Tool</button>
                 </div>
 
-                
-                
+                <!-- Counselling Booking Analytics -->
+                <div class="admin-tool-card" data-tool="counselling-analytics">
+                    <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                    <h3>Counselling Analytics</h3>
+                    <p>Booking reports by student course for a date range</p>
+                    <button class="btn-open-tool">Open Tool</button>
+                </div>
+
+
             </div>
             <details class="analytics-fold"><summary>Dashboard analytics</summary>
 <section class="dashboard-report student-report" aria-labelledby="studentTitle">
@@ -356,6 +363,27 @@
     </div>
 </div>
 
+<div id="counsellingAnalyticsModal" class="modal hidden">
+    <div class="modal-content admin-tool-modal counselling-analytics-modal">
+        <div class="modal-header">
+            <h2>Counselling Booking Analytics</h2>
+            <button class="modal-close" data-close-modal="counsellingAnalyticsModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p class="panel-hint">Compile a report of guidance counselling bookings grouped by the student's course/department. Pick a date range, then generate — use the export buttons above for CSV or PDF.</p>
+            <div class="ca-range-row">
+                <label>From <input type="date" id="caStartDate"></label>
+                <label>To <input type="date" id="caEndDate"></label>
+                <button type="button" id="caGenerateBtn" class="btn-primary">Generate Report</button>
+            </div>
+            <div id="caSummary" class="ca-summary"></div>
+            <div id="caResults" class="ca-results">
+                <p class="row-meta">Choose a date range and click Generate Report.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div id="aiBlocksModal" class="modal hidden">
     <div class="modal-content admin-tool-modal">
         <div class="modal-header">
@@ -498,7 +526,7 @@
         </div>
         <div class="modal-body">
             <p id="revokeExpertIntro" class="revoke-expert-intro"></p>
-            <label for="revokeExpertReason">Reason <span class="required-mark">*</span> <span class="label-sub">Shown to the user in their notifications</span></label>
+            <label for="revokeExpertReason">Reason <span class="required-mark">*</span> <span class="label-sub">Sent to the user by notification and recorded in the revocation log</span></label>
             <textarea id="revokeExpertReason" class="expert-decision-note" rows="5" maxlength="1500" placeholder="Explain why expert status is being removed (required, at least 10 characters)."></textarea>
             <div class="expert-review-actions revoke-expert-actions">
                 <button type="button" class="btn-secondary" id="cancelRevokeExpertBtn">Cancel</button>
@@ -524,6 +552,10 @@
                 <div id="activeExpertDetailCredentials" class="expert-detail-text"></div>
             </div>
             <p id="activeExpertDetailNoApp" class="empty hidden">No matching approved application on file (legacy or manually marked expert). Profile details above are from their account.</p>
+            <div id="activeExpertDetailRevocations" class="hidden">
+                <h3 class="expert-detail-subheading">Revocation history</h3>
+                <div id="activeExpertRevocationsList" class="expert-detail-text"></div>
+            </div>
         </div>
     </div>
 </div>

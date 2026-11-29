@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+<head> 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="referrer" content="strict-origin-when-cross-origin">
@@ -103,8 +103,14 @@
                     <button class="notification-btn header-tooltip" title="Notifications" data-tooltip="Notifications">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
                     </button>
+                    <button class="notification-btn header-tooltip" id="announcementsBtn" title="Announcements" data-tooltip="Announcements" aria-label="Announcements">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="m3 11 18-5v12L3 14v-3z"></path><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path></svg>
+                    </button>
                 </div>
             </div>
+
+            <!-- Announcement banners (admin broadcasts, auto-expire) -->
+            <div id="announcementBanner"></div>
 
             <div id="expertApplicationPendingBanner" class="expert-pending-banner hidden" role="status">
                 <p class="expert-pending-text">Your expert application is <strong>pending review</strong>. We'll notify you when there is an update. Thanks for your patience.</p>
@@ -143,20 +149,44 @@
                     </div>
                 </div>
 
-                <!-- Right Sidebar - Most Engaged Posts -->
-                <aside class="trending-header">
-                    <div class="sidebar-header">
-                        <h3>
-                            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18" style="margin-right: 8px; display: inline-block;">
-                                <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
-                                <polyline points="17 6 23 6 23 12"></polyline>
-                            </svg>
-                            Trending & Engaged
-                        </h3>
-                    </div>
-                    <div id="trendingPosts" class="trending-posts">
-                        <div class="loading-spinner"></div>
-                    </div>
+                <!-- Right Sidebar - stacked cards -->
+                <aside class="sidebar-stack">
+                    <!-- Card 1: Trending & Engaged -->
+                    <section class="sidebar-card">
+                        <div class="sidebar-header">
+                            <h3>
+                                <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                                    <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                                    <polyline points="17 6 23 6 23 12"></polyline>
+                                </svg>
+                                Trending &amp; Engaged
+                            </h3>
+                        </div>
+                        <div id="trendingPosts" class="trending-posts">
+                            <div class="loading-spinner"></div>
+                        </div>
+                    </section>
+
+                    <!-- Card 2: News For You: community articles matched to the user's interests -->
+                    <section class="sidebar-card" id="newsForYouSection" style="display:none;">
+                        <div class="sidebar-header">
+                            <h3>
+                                <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                                    <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>
+                                </svg>
+                                News For You
+                            </h3>
+                        </div>
+                        <div id="newsForYouList" class="news-for-you-list"></div>
+                        <a href="/community" class="sidebar-see-more">See more in Community →</a>
+                    </section>
+
+                    <!-- Card 3: Guidance counselling CTA -->
+                    <section class="sidebar-card guidance-cta">
+                        <strong>In need of Guidance?</strong>
+                        <p>Book a session with our guidance counsellor.</p>
+                        <a href="/guidance-counselling" class="guidance-cta-btn">Book now →</a>
+                    </section>
                 </aside>
             </div>
         </div>
@@ -188,6 +218,21 @@
                             <span class="editor-color-label">A</span>
                             <input type="color" id="postTextColor" class="editor-color-input" value="#1dd1a1">
                         </label>
+                        <select id="postFontFamily" class="editor-select" title="Font">
+                            <option value="">Font</option>
+                            <option value="arial">Arial</option>
+                            <option value="georgia">Georgia</option>
+                            <option value="verdana">Verdana</option>
+                            <option value="trebuchet">Trebuchet MS</option>
+                            <option value="courier">Courier New</option>
+                            <option value="times">Times New Roman</option>
+                        </select>
+                        <select id="postFontSize" class="editor-select" title="Text size">
+                            <option value="">Size</option>
+                            <option value="small">Small</option>
+                            <option value="large">Large</option>
+                            <option value="xlarge">Extra Large</option>
+                        </select>
                         <button type="button" class="editor-tool" data-format="bullet" title="Bullet List">• List</button>
                         <button type="button" class="editor-tool" data-format="number" title="Numbered List">1. List</button>
                     </div>
@@ -281,6 +326,38 @@
     </div>
 </div>
 
+<!-- Repost / Share in Feed Modal -->
+<div id="repostModal" class="modal hidden">
+    <div class="modal-content repost-modal">
+        <div class="modal-header">
+            <h2>Share in Feed</h2>
+            <button class="modal-close" id="closeRepostModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p class="modal-subtitle">Repost this to your followers. Reposts skip AI review and go live immediately.</p>
+            <div class="form-group">
+                <label for="repostCaption">Add a caption (optional)</label>
+                <textarea id="repostCaption" rows="3" maxlength="500" placeholder="Say something about this post…"></textarea>
+            </div>
+            <div class="form-group">
+                <label>Who can see this repost?</label>
+                <label class="repost-visibility-option">
+                    <input type="radio" name="repostVisibility" value="public" checked>
+                    <span><strong>Everyone</strong> — visible to all users</span>
+                </label>
+                <label class="repost-visibility-option">
+                    <input type="radio" name="repostVisibility" value="followers">
+                    <span><strong>Followers only</strong> — only people who follow you</span>
+                </label>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn-secondary" id="cancelRepostBtn">Cancel</button>
+                <button type="button" class="btn-primary" id="submitRepostBtn">Repost</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Wellness Profile Modal (MVP Feature 1.1) -->
 <div id="wellnessProfileModal" class="modal hidden">
     <div class="modal-content wellness-modal">
@@ -338,51 +415,53 @@
             </div>
 
             <div class="form-group">
+                <label for="wellnessInterestsText">What topics interest you? <small>(optional)</small></label>
+                <textarea id="wellnessInterestsText" placeholder="e.g., yoga, meal prep, sleep hygiene, stress relief, running..." maxlength="500" rows="2"></textarea>
+                <small class="form-hint-private">Typed interests are matched against post titles, bodies, and hashtags to personalize your <strong>For You</strong> feed.</small>
+            </div>
+
+            <div class="form-group">
                 <label for="wellnessBio">Public wellness bio (optional)</label>
                 <textarea id="wellnessBio" placeholder="Short line others may see on your profile..." maxlength="500" rows="2"></textarea>
             </div>
 
             <div class="lifestyle-quiz-section">
                 <h3 class="lifestyle-quiz-heading">Lifestyle &amp; personality (For You ranking)</h3>
-                <p class="lifestyle-quiz-hint">Pick what fits you most of the time—there are no wrong answers.</p>
+                <p class="lifestyle-quiz-hint">Select all that apply—there are no wrong answers.</p>
 
                 <div class="form-group">
-                    <label for="personalityMotivation">What motivates you most?</label>
-                    <select id="personalityMotivation">
-                        <option value="">Choose one</option>
-                        <option value="accountability">Accountability, buddies, or classes</option>
-                        <option value="self_driven">Quiet routine and self-discipline</option>
-                        <option value="competition">Challenges, PRs, or measurable wins</option>
-                        <option value="curiosity">Learning why things work and trying new ideas</option>
-                    </select>
+                    <label>What motivates you? <small>(select all that apply)</small></label>
+                    <div class="checkbox-grid">
+                        <label class="checkbox-card"><input type="checkbox" name="personalityMotivation" value="accountability"><span> Accountability, buddies, or classes</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityMotivation" value="self_driven"><span> Quiet routine and self-discipline</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityMotivation" value="competition"><span> Challenges, PRs, or measurable wins</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityMotivation" value="curiosity"><span> Learning why things work and trying new ideas</span></label>
+                    </div>
                 </div>
                 <div class="form-group">
-                    <label for="personalityTraining">How do you like to move or train?</label>
-                    <select id="personalityTraining">
-                        <option value="">Choose one</option>
-                        <option value="structured_plans">Structured plans (sets, splits, schedules)</option>
-                        <option value="flexible_intuitive">Flexible and intuitive day to day</option>
-                        <option value="short_blitz">Short, intense bursts when I can</option>
-                        <option value="slow_steady">Slow, steady, and sustainable</option>
-                    </select>
+                    <label>How do you like to move or train? <small>(select all that apply)</small></label>
+                    <div class="checkbox-grid">
+                        <label class="checkbox-card"><input type="checkbox" name="personalityTraining" value="structured_plans"><span> Structured plans (sets, splits, schedules)</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityTraining" value="flexible_intuitive"><span> Flexible and intuitive day to day</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityTraining" value="short_blitz"><span> Short, intense bursts when I can</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityTraining" value="slow_steady"><span> Slow, steady, and sustainable</span></label>
+                    </div>
                 </div>
                 <div class="form-group">
-                    <label for="personalitySocial">Social energy around wellness</label>
-                    <select id="personalitySocial">
-                        <option value="">Choose one</option>
-                        <option value="solo_focus">Mostly solo focus</option>
-                        <option value="small_circle">Small circle (friend or partner)</option>
-                        <option value="community_energy">Groups, classes, or campus energy</option>
-                    </select>
+                    <label>Social energy around wellness <small>(select all that apply)</small></label>
+                    <div class="checkbox-grid">
+                        <label class="checkbox-card"><input type="checkbox" name="personalitySocial" value="solo_focus"><span> Mostly solo focus</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalitySocial" value="small_circle"><span> Small circle (friend or partner)</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalitySocial" value="community_energy"><span> Groups, classes, or campus energy</span></label>
+                    </div>
                 </div>
                 <div class="form-group">
-                    <label for="personalityLearning">When building habits, you prefer</label>
-                    <select id="personalityLearning">
-                        <option value="">Choose one</option>
-                        <option value="step_by_step">Step-by-step guides</option>
-                        <option value="big_picture">Big-picture framing first</option>
-                        <option value="stories_examples">Stories and real examples</option>
-                    </select>
+                    <label>When building habits, you prefer <small>(select all that apply)</small></label>
+                    <div class="checkbox-grid">
+                        <label class="checkbox-card"><input type="checkbox" name="personalityLearning" value="step_by_step"><span> Step-by-step guides</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityLearning" value="big_picture"><span> Big-picture framing first</span></label>
+                        <label class="checkbox-card"><input type="checkbox" name="personalityLearning" value="stories_examples"><span> Stories and real examples</span></label>
+                    </div>
                 </div>
             </div>
 
@@ -395,6 +474,40 @@
             <div class="modal-actions">
                 <button id="skipWellnessProfile" class="btn-secondary">Skip for Now</button>
                 <button id="saveWellnessProfile" class="btn-primary">Save Profile</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Announcements History Modal -->
+<div id="announcementsHistoryModal" class="modal hidden">
+    <div class="modal-content" style="max-width:560px;">
+        <div class="modal-header">
+            <h2>Announcements</h2>
+            <button class="modal-close" id="closeAnnouncementsHistory">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div id="announcementAdminSection" class="hidden" style="margin-bottom:16px;">
+                <button type="button" id="toggleAnnouncementFormBtn" class="btn-secondary" style="width:100%;margin-bottom:10px;">+ New announcement</button>
+                <div id="announcementFormWrap" class="hidden" style="border:1px solid var(--border-color,#e0e0e0);border-radius:10px;padding:14px;background:var(--card-bg,#fff);">
+                    <input type="text" id="announcementTitle" maxlength="120" placeholder="Announcement title *" required style="width:100%;padding:10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;margin-bottom:10px;box-sizing:border-box;">
+                    <textarea id="announcementBody" rows="3" maxlength="1000" placeholder="Message shown to all users (optional)" style="width:100%;padding:10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;margin-bottom:10px;box-sizing:border-box;resize:vertical;"></textarea>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <label for="announcementDuration" style="font-size:0.9rem;font-weight:600;">Show for</label>
+                        <select id="announcementDuration" style="padding:8px 10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;">
+                            <option value="1">1 hour</option>
+                            <option value="24" selected>24 hours</option>
+                            <option value="72">3 days</option>
+                            <option value="168">7 days</option>
+                            <option value="720">30 days</option>
+                            <option value="0">No end date</option>
+                        </select>
+                        <button type="button" id="publishAnnouncementBtn" class="btn-primary">Publish</button>
+                    </div>
+                </div>
+            </div>
+            <div id="announcementsHistoryList">
+                <p style="text-align:center;color:#636e72;">Loading announcements...</p>
             </div>
         </div>
     </div>

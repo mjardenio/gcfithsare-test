@@ -156,8 +156,17 @@
                         </div>
 
                         <div class="form-group">
+                            <label for="editCollege">College</label>
+                            <select id="editCollege" class="profile-select">
+                                <option value="">Select college…</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
                             <label for="editCourse">Course / Program</label>
-                            <input type="text" id="editCourse" placeholder="e.g., Computer Science, Business, etc." maxlength="100">
+                            <select id="editCourse" class="profile-select">
+                                <option value="">Select a college first…</option>
+                            </select>
                             <div class="visibility-row">
                                 <span class="visibility-label">Who can see this?</span>
                                 <select id="visCourse" class="visibility-select" aria-label="Course visibility">
@@ -259,42 +268,43 @@
                         <div class="form-group wellness-edit-group lifestyle-setup-section" id="lifestyleSetupSection">
                             <label class="section-label-profile">Lifestyle quiz — powers your <strong>For You</strong> feed</label>
                             <div class="form-group">
-                                <label for="profilePersonalityMotivation">What motivates you most?</label>
-                                <select id="profilePersonalityMotivation">
-                                    <option value="">Choose one</option>
-                                    <option value="accountability">Accountability, buddies, or classes</option>
-                                    <option value="self_driven">Quiet routine and self-discipline</option>
-                                    <option value="competition">Challenges, PRs, or measurable wins</option>
-                                    <option value="curiosity">Learning why things work and trying new ideas</option>
-                                </select>
+                                <label>What motivates you? <small>(select all that apply)</small></label>
+                                <div class="checkbox-grid">
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityMotivation" value="accountability"><span> Accountability, buddies, or classes</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityMotivation" value="self_driven"><span> Quiet routine and self-discipline</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityMotivation" value="competition"><span> Challenges, PRs, or measurable wins</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityMotivation" value="curiosity"><span> Learning why things work and trying new ideas</span></label>
+                                </div>
                             </div>
                             <div class="form-group">
-                                <label for="profilePersonalityTraining">How do you like to move or train?</label>
-                                <select id="profilePersonalityTraining">
-                                    <option value="">Choose one</option>
-                                    <option value="structured_plans">Structured plans (sets, splits, schedules)</option>
-                                    <option value="flexible_intuitive">Flexible and intuitive day to day</option>
-                                    <option value="short_blitz">Short, intense bursts when I can</option>
-                                    <option value="slow_steady">Slow, steady, and sustainable</option>
-                                </select>
+                                <label>How do you like to move or train? <small>(select all that apply)</small></label>
+                                <div class="checkbox-grid">
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityTraining" value="structured_plans"><span> Structured plans (sets, splits, schedules)</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityTraining" value="flexible_intuitive"><span> Flexible and intuitive day to day</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityTraining" value="short_blitz"><span> Short, intense bursts when I can</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityTraining" value="slow_steady"><span> Slow, steady, and sustainable</span></label>
+                                </div>
                             </div>
                             <div class="form-group">
-                                <label for="profilePersonalitySocial">Social energy around wellness</label>
-                                <select id="profilePersonalitySocial">
-                                    <option value="">Choose one</option>
-                                    <option value="solo_focus">Mostly solo focus</option>
-                                    <option value="small_circle">Small circle (friend or partner)</option>
-                                    <option value="community_energy">Groups, classes, or campus energy</option>
-                                </select>
+                                <label>Social energy around wellness <small>(select all that apply)</small></label>
+                                <div class="checkbox-grid">
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalitySocial" value="solo_focus"><span> Mostly solo focus</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalitySocial" value="small_circle"><span> Small circle (friend or partner)</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalitySocial" value="community_energy"><span> Groups, classes, or campus energy</span></label>
+                                </div>
                             </div>
                             <div class="form-group">
-                                <label for="profilePersonalityLearning">When building habits, you prefer</label>
-                                <select id="profilePersonalityLearning">
-                                    <option value="">Choose one</option>
-                                    <option value="step_by_step">Step-by-step guides</option>
-                                    <option value="big_picture">Big-picture framing first</option>
-                                    <option value="stories_examples">Stories and real examples</option>
-                                </select>
+                                <label>When building habits, you prefer <small>(select all that apply)</small></label>
+                                <div class="checkbox-grid">
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityLearning" value="step_by_step"><span> Step-by-step guides</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityLearning" value="big_picture"><span> Big-picture framing first</span></label>
+                                    <label class="checkbox-card"><input type="checkbox" name="profilePersonalityLearning" value="stories_examples"><span> Stories and real examples</span></label>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="profileInterestsText">What topics interest you? <small>(optional)</small></label>
+                                <textarea id="profileInterestsText" rows="2" maxlength="500" placeholder="e.g., yoga, meal prep, sleep hygiene, stress relief, running..."></textarea>
+                                <small class="form-hint-private">Matched against posts to personalize your <strong>For You</strong> feed.</small>
                             </div>
                             <div class="form-group">
                                 <label for="profileExperienceStory">Personal experience for your feed (optional, private)</label>

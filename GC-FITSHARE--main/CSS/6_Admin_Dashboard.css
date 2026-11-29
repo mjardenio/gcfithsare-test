@@ -176,6 +176,24 @@ body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:
     margin-bottom: 15px;
 }
 
+.pending-post-ai-note {
+    display: grid;
+    gap: 4px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: rgba(9, 132, 227, 0.07);
+    color: var(--text-primary);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.pending-post-ai-note strong,
+.pending-post-ai-note small {
+    color: var(--text-secondary);
+}
+
 .pending-post-card .post-actions {
     display: flex;
     gap: 10px;

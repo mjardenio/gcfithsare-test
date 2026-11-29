@@ -34,6 +34,12 @@ let userSearchResults = [];
 let userSearchRequestToken = 0;
 let postSearchResults = [];
 let searchSuggestionQuery = '';
+let hashtagSearchResults = [];
+let hashtagSearchRequestToken = 0;
+let hashtagResultsRequestToken = 0;
+let activeHashtagTag = null;
+let hashtagResultPosts = [];
+let repostSubmissionInFlight = false;
 let currentUserIsExpert = false;
 // This page has its own notification toast system — tell 0_Footer.js's
 // global notifier to stay out so toasts don't double up.
@@ -353,6 +359,7 @@ async function openNotificationsModal() {
             const time = formatDate(n.created_at);
             const notificationIcons = {
                 post_like: '<path d="M7 10v12"/><path d="M15 5.9 14 10h5.6a2 2 0 0 1 1.9 2.6l-2.1 7A2 2 0 0 1 17.5 21H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h2.2l4-7a2 2 0 0 1 3.8.9Z"/>',
+                post_repost: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
                 post_downvote: '<path d="M7 14V2"/><path d="M15 18.1 14 14h5.6a2 2 0 0 0 1.9-2.6l-2.1-7A2 2 0 0 0 17.5 3H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2.2l4 7a2 2 0 0 0 3.8-.9Z"/>',
                 comment: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/>',
                 comment_reply: '<path d="m9 17-5-5 5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
@@ -370,8 +377,8 @@ async function openNotificationsModal() {
             let jumpBtn = '';
             if (hasPost && (n.type === 'comment_reply' || n.type === 'comment')) {
                 jumpBtn = `<button type="button" class="btn-secondary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="${n.comment_id || ''}" style="padding:6px 10px;font-size:12px;">Open comments</button>`;
-            } else if (hasPost && (n.type === 'post_like' || n.type === 'bookmark')) {
-                jumpBtn = `<button type="button" class="btn-secondary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="" data-open-post-only="1" style="padding:6px 10px;font-size:12px;">View post</button>`;
+            } else if (hasPost && (n.type === 'post_like' || n.type === 'bookmark' || n.type === 'post_repost')) {
+                jumpBtn = `<button type="button" class="btn-secondary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="" data-open-post-only="1" ${n.type === 'post_repost' ? 'data-open-post="1"' : ''} style="padding:6px 10px;font-size:12px;">View post</button>`;
             }
             const communityBtn = n.type === 'community_article'
                 ? `<button type="button" class="btn-secondary notif-open-community" style="padding:6px 10px;font-size:12px;">View in Community</button>`
@@ -435,11 +442,13 @@ async function openNotificationsModal() {
                 if (!postId) return;
                 const commentId = btn.getAttribute('data-comment-id') || '';
                 const postOnly = btn.getAttribute('data-open-post-only') === '1';
+                const openPost = btn.getAttribute('data-open-post') === '1';
                 document.getElementById('notificationsModal')?.classList.add('hidden');
                 const payload = {
                     postId,
                     commentId: commentId || null,
-                    openComments: !postOnly
+                    openComments: !postOnly,
+                    openPost
                 };
                 const onFeed = /2_Main_Feed\.html/i.test(window.location.pathname || '');
                 if (onFeed && allPosts.some((p) => p.id === postId)) {
@@ -683,6 +692,102 @@ async function enrichPostsExpertBadgeFromExpertTable(sb, posts) {
     }
 }
 
+async function hydratePostRowsForDisplay(postRows) {
+    const posts = postRows || [];
+    const adminIdSet =
+        typeof fetchAdminUserIdsSet === 'function' ? await fetchAdminUserIdsSet(supabase) : new Set();
+
+    // Reposts display the original row's author while retaining the reposter name.
+    const repostOriginalIds = [...new Set(posts.filter(p => p.repost_of).map(p => p.repost_of))];
+    const repostAuthorByPostId = new Map();
+    if (repostOriginalIds.length) {
+        try {
+            const { data: origPosts } = await supabase
+                .from('posts')
+                .select('id, user_id')
+                .in('id', repostOriginalIds);
+            const origUserIdByPost = new Map((origPosts || []).map(p => [p.id, p.user_id]));
+            const origUserIds = [...new Set((origPosts || []).map(p => p.user_id).filter(Boolean))];
+            let origUsers = [];
+            if (origUserIds.length) {
+                const { data: users } = await supabase
+                    .from('users')
+                    .select('id, full_name, email, avatar_url, username, course, is_expert, is_admin')
+                    .in('id', origUserIds);
+                origUsers = users || [];
+            }
+            const origUserById = new Map(origUsers.map(u => [u.id, u]));
+            for (const post of posts) {
+                if (!post.repost_of) continue;
+                const originalUserId = origUserIdByPost.get(post.repost_of);
+                const originalUser = originalUserId ? origUserById.get(originalUserId) : null;
+                if (originalUser) repostAuthorByPostId.set(post.id, originalUser);
+            }
+        } catch (_) { /* repost author lookup is best-effort */ }
+    }
+
+    return Promise.all(posts.map(async (post) => {
+        try {
+            const [
+                { data: userData },
+                { count: upvotes },
+                { count: downvotes },
+                { count: commentCount }
+            ] = await Promise.all([
+                supabase.from('users')
+                    .select('id, full_name, email, avatar_url, username, course, is_expert, is_admin')
+                    .eq('id', post.user_id).single(),
+                supabase.from('votes').select('*', { count: 'exact', head: true })
+                    .eq('post_id', post.id).eq('vote_type', 'up'),
+                supabase.from('votes').select('*', { count: 'exact', head: true })
+                    .eq('post_id', post.id).eq('vote_type', 'down'),
+                supabase.from('comments').select('*', { count: 'exact', head: true })
+                    .eq('post_id', post.id).eq('is_deleted', false)
+            ]);
+
+            const baseUser = userData || {
+                id: post.user_id, full_name: '', email: '', username: 'gc_student', course: ''
+            };
+            const mergedAdmin = typeof mergeIsAdminFlag === 'function'
+                ? mergeIsAdminFlag(post.user_id, !!baseUser.is_admin, adminIdSet)
+                : !!baseUser.is_admin;
+            post.user = {
+                ...baseUser,
+                is_expert: !!baseUser.is_expert || (post.user_id === currentUser?.id && currentUserIsExpert),
+                is_admin: mergedAdmin || (post.user_id === currentUser?.id && currentUserIsAdmin)
+            };
+
+            const originalUser = repostAuthorByPostId.get(post.id);
+            if (originalUser) {
+                post.repost_actor_name = post.user?.full_name || post.user?.username || '';
+                post.user = {
+                    ...originalUser,
+                    is_expert: !!originalUser.is_expert || (originalUser.id === currentUser?.id && currentUserIsExpert),
+                    is_admin: (typeof mergeIsAdminFlag === 'function'
+                        ? mergeIsAdminFlag(originalUser.id, !!originalUser.is_admin, adminIdSet)
+                        : !!originalUser.is_admin) || (originalUser.id === currentUser?.id && currentUserIsAdmin)
+                };
+            }
+            post.upvotes_count = upvotes || 0;
+            post.downvotes_count = downvotes || 0;
+            post.comments_count = commentCount || 0;
+        } catch (_) {
+            const mergedAdmin = typeof mergeIsAdminFlag === 'function'
+                ? mergeIsAdminFlag(post.user_id, false, adminIdSet)
+                : false;
+            post.user = {
+                id: post.user_id, full_name: '', username: 'gc_student', course: '',
+                is_expert: post.user_id === currentUser?.id && currentUserIsExpert,
+                is_admin: mergedAdmin || (post.user_id === currentUser?.id && currentUserIsAdmin)
+            };
+            post.upvotes_count = 0;
+            post.downvotes_count = 0;
+            post.comments_count = 0;
+        }
+        return post;
+    }));
+}
+
 // ─── Load Posts ───────────────────────────────────────────────────────────────
 async function loadPosts() {
     const container = document.getElementById('postsContainer');
@@ -735,126 +840,7 @@ async function loadPosts() {
         }
         await enrichPostsExpertBadgeFromExpertTable(supabase, allPosts);
 
-        const adminIdSet =
-            typeof fetchAdminUserIdsSet === 'function' ? await fetchAdminUserIdsSet(supabase) : new Set();
-
-        // Reposts display the ORIGINAL author's identity (like Facebook).
-        // Map: repost post id -> original author's user row.
-        const repostOriginalIds = [...new Set(
-            (allPosts || []).filter(p => p.repost_of).map(p => p.repost_of)
-        )];
-        const repostAuthorByPostId = new Map();
-        if (repostOriginalIds.length) {
-            try {
-                const { data: origPosts } = await supabase
-                    .from('posts')
-                    .select('id, user_id')
-                    .in('id', repostOriginalIds);
-                const origUserIdByPost = new Map((origPosts || []).map(p => [p.id, p.user_id]));
-                const origUserIds = [...new Set((origPosts || []).map(p => p.user_id).filter(Boolean))];
-                let origUsers = [];
-                if (origUserIds.length) {
-                    const { data: users } = await supabase
-                        .from('users')
-                        .select('id, full_name, email, avatar_url, username, course, is_expert, is_admin')
-                        .in('id', origUserIds);
-                    origUsers = users || [];
-                }
-                const origUserById = new Map(origUsers.map(u => [u.id, u]));
-                for (const p of allPosts) {
-                    if (!p.repost_of) continue;
-                    const ouid = origUserIdByPost.get(p.repost_of);
-                    const u = ouid ? origUserById.get(ouid) : null;
-                    if (u) repostAuthorByPostId.set(p.id, u);
-                }
-            } catch (_) { /* repost author lookup is best-effort */ }
-        }
-
-        if (allPosts.length > 0) {
-            allPosts = await Promise.all(allPosts.map(async (post) => {
-                try {
-                    const [
-                        { data: userData },
-                        { count: upvotes },
-                        { count: downvotes },
-                        { count: commentCount }
-                    ] = await Promise.all([
-                        supabase
-                            .from('users')
-                            .select('id, full_name, email, avatar_url, username, course, is_expert, is_admin')
-                            .eq('id', post.user_id)
-                            .single(),
-                        // FIX: use 'up' and 'down' not 'upvote'/'downvote'
-                        supabase
-                            .from('votes')
-                            .select('*', { count: 'exact', head: true })
-                            .eq('post_id', post.id)
-                            .eq('vote_type', 'up'),
-                        supabase
-                            .from('votes')
-                            .select('*', { count: 'exact', head: true })
-                            .eq('post_id', post.id)
-                            .eq('vote_type', 'down'),
-                        supabase
-                            .from('comments')
-                            .select('*', { count: 'exact', head: true })
-                            .eq('post_id', post.id)
-                            .eq('is_deleted', false)
-                    ]);
-
-                    const baseUser = userData || {
-                        id: post.user_id, full_name: '', email: '',
-                        username: 'gc_student', course: ''
-                    };
-                    // RLS sometimes omits role flags on users; fill from session and admins roster when needed.
-                    const mergedAdmin =
-                        typeof mergeIsAdminFlag === 'function'
-                            ? mergeIsAdminFlag(post.user_id, !!baseUser.is_admin, adminIdSet)
-                            : !!baseUser.is_admin;
-                    post.user = {
-                        ...baseUser,
-                        is_expert: !!(baseUser.is_expert) || (post.user_id === currentUser?.id && currentUserIsExpert),
-                        is_admin: mergedAdmin || (post.user_id === currentUser?.id && currentUserIsAdmin)
-                    };
-
-                    // Repost: swap displayed author to the original poster,
-                    // keep the reposter's name for the "Reposted by" banner.
-                    const origUser = repostAuthorByPostId.get(post.id);
-                    if (origUser) {
-                        post.repost_actor_name =
-                            post.user?.full_name || post.user?.username || '';
-                        post.user = {
-                            ...origUser,
-                            is_expert: !!origUser.is_expert || (origUser.id === currentUser?.id && currentUserIsExpert),
-                            is_admin:
-                                (typeof mergeIsAdminFlag === 'function'
-                                    ? mergeIsAdminFlag(origUser.id, !!origUser.is_admin, adminIdSet)
-                                    : !!origUser.is_admin) ||
-                                (origUser.id === currentUser?.id && currentUserIsAdmin)
-                        };
-                    }
-
-                    post.upvotes_count   = upvotes      || 0;
-                    post.downvotes_count = downvotes    || 0;
-                    post.comments_count  = commentCount || 0;
-                } catch (e) {
-                    const mergedAdminErr =
-                        typeof mergeIsAdminFlag === 'function'
-                            ? mergeIsAdminFlag(post.user_id, false, adminIdSet)
-                            : false;
-                    post.user = {
-                        id: post.user_id, full_name: '', username: 'gc_student', course: '',
-                        is_expert: post.user_id === currentUser?.id && currentUserIsExpert,
-                        is_admin:
-                            mergedAdminErr || (post.user_id === currentUser?.id && currentUserIsAdmin)
-                    };
-                    post.upvotes_count   = 0;
-                    post.downvotes_count = 0;
-                    post.comments_count  = 0;
-                }
-                return post;
-            }));
-        }
+        allPosts = await hydratePostRowsForDisplay(allPosts);
 
         if (!allPosts.length) {
             container.innerHTML = '<p style="text-align:center;color:#636e72;padding:40px;">No posts yet. Be the first to share!</p>';
@@ -871,6 +857,7 @@ async function loadPosts() {
 
 // ─── Display & Filter ────────────────────────────────────────────────────────
 function displayPostsByFilter(filter) {
+    clearHashtagResults();
     const container = document.getElementById('postsContainer');
     let filtered = [...allPosts];
 
@@ -975,6 +962,7 @@ function getPostsMatchingSearch(query) {
 
 function filterPostsBySearch(query) {
     const container = document.getElementById('postsContainer');
+    clearHashtagResults();
     if (!query) { displayPostsByFilter(currentFilter); return; }
 
     const filtered = getPostsMatchingSearch(query);
@@ -985,6 +973,93 @@ function filterPostsBySearch(query) {
         return;
     }
     filtered.forEach(post => container.appendChild(createPostElement(post)));
+}
+
+function normalizeHashtag(value) {
+    const text = String(value ?? '').trim().replace(/^#+/, '').replace(/[\s,]+/g, '');
+    return text ? `#${text}` : '';
+}
+
+function escapePostgresRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function exactHashtagPattern(tag) {
+    const normalized = normalizeHashtag(tag);
+    if (!normalized) return '';
+    return `(^|[[:space:],])${escapePostgresRegex(normalized)}($|[[:space:],])`;
+}
+
+function renderClickableHashtags(value) {
+    const tags = Array.isArray(value) ? value : String(value || '').split(/[\s,]+/);
+    return tags.map(normalizeHashtag).filter(Boolean).map((tag) =>
+        `<button type="button" class="hashtag" data-hashtag="${escapeHtml(tag)}" aria-label="View posts tagged ${escapeHtml(tag)}">${escapeHtml(tag)}</button>`
+    ).join('');
+}
+
+function clearHashtagResults() {
+    activeHashtagTag = null;
+    hashtagResultsRequestToken += 1;
+    hashtagResultPosts = [];
+}
+
+function renderHashtagResultsHeading(tag, note = '') {
+    const container = document.getElementById('postsContainer');
+    if (!container) return;
+    container.innerHTML = `
+        <section class="hashtag-results-heading" aria-live="polite">
+            <div><span class="hashtag-results-eyebrow">Hashtag</span><h2>Posts tagged ${escapeHtml(tag)}</h2>${note ? `<p>${escapeHtml(note)}</p>` : ''}</div>
+            <button type="button" class="btn-secondary hashtag-results-back">Back to feed</button>
+        </section>`;
+    container.querySelector('.hashtag-results-back')?.addEventListener('click', () => {
+        clearHashtagResults();
+        const input = document.querySelector('.search-input');
+        if (input) input.value = '';
+        displayPostsByFilter(currentFilter);
+    });
+}
+
+async function openHashtagResults(rawTag) {
+    const tag = normalizeHashtag(rawTag);
+    if (!tag || !currentUser?.id) return;
+    activeHashtagTag = tag;
+    const requestToken = ++hashtagResultsRequestToken;
+    const searchInput = document.querySelector('.search-input');
+    if (searchInput) searchInput.value = tag;
+    hideSearchSuggestions();
+    hashtagResultsRequestToken = requestToken;
+    renderHashtagResultsHeading(tag, 'Loading posts…');
+
+    try {
+        const { data, error } = await supabase
+            .from('posts')
+            .select(POST_FEED_COLUMN_LIST_FULL.join(', '))
+            .eq('status', 'published')
+            .filter('hashtags', 'imatch', exactHashtagPattern(tag))
+            .order('created_at', { ascending: false })
+            .limit(50);
+        if (error) throw error;
+        if (requestToken !== hashtagResultsRequestToken || activeHashtagTag !== tag) return;
+
+        let posts = data || [];
+        if (typeof mergePostsExpertBadgeFromRpc === 'function') await mergePostsExpertBadgeFromRpc(supabase, posts);
+        await enrichPostsExpertBadgeFromExpertTable(supabase, posts);
+        posts = await hydratePostRowsForDisplay(posts);
+        if (requestToken !== hashtagResultsRequestToken || activeHashtagTag !== tag) return;
+        hashtagResultPosts = posts;
+        renderHashtagResultsHeading(tag, `${posts.length} ${posts.length === 1 ? 'post' : 'posts'} shown`);
+        const container = document.getElementById('postsContainer');
+        if (!posts.length) {
+            container.insertAdjacentHTML('beforeend', '<p class="hashtag-results-empty">No posts found for this hashtag.</p>');
+            return;
+        }
+        posts.forEach((post) => container.appendChild(createPostElement(post)));
+        void markSavedBookmarks();
+    } catch (error) {
+        if (requestToken !== hashtagResultsRequestToken) return;
+        console.error('Hashtag results error:', error);
+        renderHashtagResultsHeading(tag, 'Could not load posts. Please try again.');
+    }
 }
 
 function getSearchSuggestionsDropdown() {
@@ -1013,6 +1088,7 @@ function hideSearchSuggestions() {
     const dropdown = getSearchSuggestionsDropdown();
     if (!dropdown) return;
     userSearchRequestToken += 1;
+    hashtagSearchRequestToken += 1;
     dropdown.classList.add('hidden');
     dropdown.innerHTML = '';
     const input = document.querySelector('.search-input');
@@ -1020,7 +1096,7 @@ function hideSearchSuggestions() {
     input?.removeAttribute('aria-activedescendant');
 }
 
-function renderSearchSuggestions(posts, users, queryText) {
+function renderSearchSuggestions(posts, users, queryText, hashtagSuggestions = hashtagSearchResults) {
     const dropdown = getSearchSuggestionsDropdown();
     if (!dropdown) return;
 
@@ -1065,7 +1141,20 @@ function renderSearchSuggestions(posts, users, queryText) {
         `;
     }).join('');
 
+    const hashtagItems = hashtagSuggestions.map((item, index) => {
+        const tag = normalizeHashtag(item.hashtag);
+        if (!tag) return '';
+        return `
+            <button class="search-hashtag-item" type="button" role="option" aria-selected="false" data-hashtag="${escapeHtml(tag)}" id="search-hashtag-${index}">
+                <span class="search-hashtag-name">${escapeHtml(tag)}</span>
+                <span class="search-hashtag-count">${Number(item.post_count || 0).toLocaleString()}</span>
+            </button>`;
+    }).join('');
+
     const groups = [];
+    if (hashtagItems) {
+        groups.push(`<div class="search-suggestion-group" role="group" aria-label="Matching hashtags"><div class="search-suggestion-heading">Hashtags</div>${hashtagItems}</div>`);
+    }
     if (postSuggestions) {
         groups.push(`<div class="search-suggestion-group" role="group" aria-label="Matching posts"><div class="search-suggestion-heading">Posts</div>${postSuggestions}</div>`);
     }
@@ -1100,6 +1189,10 @@ function renderSearchSuggestions(posts, users, queryText) {
             hideSearchSuggestions();
             navigateToUserProfile(userId);
         });
+    });
+
+    dropdown.querySelectorAll('.search-hashtag-item').forEach((button) => {
+        button.addEventListener('click', () => openHashtagResults(button.getAttribute('data-hashtag')));
     });
 }
 
@@ -1176,6 +1269,38 @@ async function searchUsers(query) {
         userSearchResults = [];
         if (searchSuggestionQuery === rawQuery && !getSearchSuggestionsDropdown()?.classList.contains('hidden')) {
             renderSearchSuggestions(postSearchResults, [], rawQuery);
+        }
+    }
+}
+
+async function searchHashtagSuggestions(query) {
+    const rawQuery = String(query ?? '').trim();
+    const requestToken = ++hashtagSearchRequestToken;
+    const searchTerm = rawQuery.replace(/^#+/, '').trim();
+    if (!searchTerm) {
+        hashtagSearchResults = [];
+        if (searchSuggestionQuery === rawQuery && !getSearchSuggestionsDropdown()?.classList.contains('hidden')) {
+            renderSearchSuggestions(postSearchResults, userSearchResults, rawQuery, []);
+        }
+        return;
+    }
+
+    try {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        if (requestToken !== hashtagSearchRequestToken || searchSuggestionQuery !== rawQuery) return;
+        const { data, error } = await supabase.rpc('gcfs_search_hashtags', { search_term: searchTerm });
+        if (requestToken !== hashtagSearchRequestToken || searchSuggestionQuery !== rawQuery) return;
+        if (error) throw error;
+        hashtagSearchResults = data || [];
+        if (!getSearchSuggestionsDropdown()?.classList.contains('hidden')) {
+            renderSearchSuggestions(postSearchResults, userSearchResults, rawQuery, hashtagSearchResults);
+        }
+    } catch (error) {
+        if (requestToken !== hashtagSearchRequestToken) return;
+        console.warn('Hashtag suggestions unavailable:', error?.message || error);
+        hashtagSearchResults = [];
+        if (searchSuggestionQuery === rawQuery && !getSearchSuggestionsDropdown()?.classList.contains('hidden')) {
+            renderSearchSuggestions(postSearchResults, userSearchResults, rawQuery, []);
         }
     }
 }
@@ -1369,12 +1494,7 @@ function createPostElement(post) {
         ? ''
         : `<button class="menu-item report-btn" data-post-id="${id}">Report</button>`;
 
-    const hashtagsHTML = postHashtags
-        ? (typeof postHashtags === 'string' ? postHashtags.split(' ') : postHashtags)
-            .filter(Boolean)
-            .map(tag => `<span class="hashtag">${escapeHtml(tag)}</span>`)
-            .join('')
-        : '';
+    const hashtagsHTML = postHashtags ? renderClickableHashtags(postHashtags) : '';
 
     const isRepost = !!post.repost_of;
     const repostBanner = isRepost ? `
@@ -1483,6 +1603,13 @@ function createPostElement(post) {
     el.querySelector('.report-btn')?.addEventListener('click', (e) => openReportModal(e, id));
     el.querySelector('.share-btn').addEventListener('click',    (e) => sharePost(e, id, post));
     el.querySelector('.repost-action-btn')?.addEventListener('click', () => openRepostModal(post));
+    el.querySelectorAll('.hashtag[data-hashtag]').forEach((button) => {
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void openHashtagResults(button.getAttribute('data-hashtag'));
+        });
+    });
     el.querySelector('.bookmark-btn').addEventListener('click', () => toggleBookmark(id, el));
     el.querySelector('.author-link-btn')?.addEventListener('click', (e) => {
         e.preventDefault();
@@ -2231,15 +2358,18 @@ async function submitRepost() {
     const src = repostSourcePost;
     const btn = document.getElementById('submitRepostBtn');
     if (!src?.id) { CustomAlert.show('Error', 'No post selected to repost.'); return; }
+    if (repostSubmissionInFlight || btn?.disabled) return;
+    repostSubmissionInFlight = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Reposting…'; }
 
     try {
         let original = src;
         // Ensure we have full content (full-post modal may pass a partial object)
-        if (!original.title && !original.body && !original.image_url) {
+        if (!original.title && !original.body && !original.image_url ||
+            typeof original.repost_of === 'undefined' || typeof original.hashtags === 'undefined') {
             const { data, error } = await supabase
                 .from('posts')
-                .select('id, user_id, title, body, category, hashtags, image_url')
+                .select('id, user_id, title, body, category, hashtags, image_url, repost_of')
                 .eq('id', src.id)
                 .single();
             if (error) throw error;
@@ -2264,6 +2394,8 @@ async function submitRepost() {
         }]);
         if (error) throw error;
 
+        await notifyOriginalPostOwnerOfRepost(original);
+
         CustomAlert.show('Reposted!', 'The post is now on your feed.');
         closeRepostModal();
         if (typeof loadPosts === 'function') await loadPosts();
@@ -2271,7 +2403,49 @@ async function submitRepost() {
         console.error('Repost error:', err);
         CustomAlert.show('Error', 'Could not repost this post.');
     } finally {
+        repostSubmissionInFlight = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Repost'; }
+    }
+}
+
+async function notifyOriginalPostOwnerOfRepost(sourcePost) {
+    try {
+        let rootPost = sourcePost;
+        const seen = new Set();
+        for (let depth = 0; rootPost?.repost_of && depth < 10; depth += 1) {
+            const nextId = rootPost.repost_of;
+            if (seen.has(nextId)) return;
+            seen.add(nextId);
+            const { data, error } = await supabase
+                .from('posts')
+                .select('id, user_id, repost_of')
+                .eq('id', nextId)
+                .maybeSingle();
+            if (error) throw error;
+            if (!data) return;
+            rootPost = data;
+        }
+        if (!rootPost?.id || !rootPost.user_id || rootPost.user_id === currentUser?.id) return;
+
+        let actorLabel = currentUser?.user_metadata?.username || '';
+        if (currentUser?.id) {
+            const { data: actor } = await supabase.from('users').select('username, full_name').eq('id', currentUser.id).maybeSingle();
+            actorLabel = actor?.username || actor?.full_name || actorLabel;
+        }
+        actorLabel = String(actorLabel || 'A user').replace(/^@+/, '');
+
+        const { error } = await supabase.from('notifications').insert({
+            user_id: rootPost.user_id,
+            actor_id: currentUser.id,
+            type: 'post_repost',
+            title: 'Your post was reposted',
+            message: `@${actorLabel} reposted your post.`,
+            is_read: false,
+            post_id: rootPost.id
+        });
+        if (error && error.code !== '23505') throw error;
+    } catch (error) {
+        console.warn('Repost notification skipped:', error?.message || error);
     }
 }
 
@@ -2331,7 +2505,7 @@ function formatMarkdown(text) {
 function openFullPostModal(postId, title, body, authorName, authorCourse, createdAt, imageUrl, category) {
     const modal = document.getElementById('fullPostModal');
     const contentEl = document.getElementById('fullPostContent');
-    const sourcePost = allPosts.find((post) => post.id === postId);
+    const sourcePost = allPosts.find((post) => post.id === postId) || hashtagResultPosts.find((post) => post.id === postId);
     const displayName = authorName || sourcePost?.user?.full_name || sourcePost?.user?.username || 'Anonymous';
     const initials = displayName.split(' ').map((name) => name[0]).join('').toUpperCase().slice(0, 2) || 'GC';
     const authorAvatarHtml = buildPostAvatarHtml(sourcePost?.user, initials);
@@ -2369,6 +2543,7 @@ function openFullPostModal(postId, title, body, authorName, authorCourse, create
             ${imageUrl ? `<img src="${imageUrl}" alt="Post image" class="full-post-image">` : ''}
             <div class="full-post-text">${formatMarkdown(body)}</div>
         </div>
+        ${sourcePost?.hashtags ? `<div class="post-hashtags full-post-hashtags">${renderClickableHashtags(sourcePost.hashtags)}</div>` : ''}
         
         <div class="full-post-actions">
             <div class="post-actions">
@@ -2423,6 +2598,15 @@ function openFullPostModal(postId, title, body, authorName, authorCourse, create
     loadComments(postId);
 
     const commentsHost = document.getElementById(`comments-modal-${postId}`);
+
+    contentEl.querySelectorAll('.hashtag[data-hashtag]').forEach((button) => {
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            closeFullPostModal();
+            void openHashtagResults(button.getAttribute('data-hashtag'));
+        });
+    });
 
     // Reply / show-more delegation (same logic as openCommentThread)
     commentsHost?.addEventListener('click', (e) => {
@@ -3002,7 +3186,24 @@ async function runNotificationDeepLink(payload) {
 
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 120)));
 
-    const post = allPosts.find((p) => p.id === postId);
+    let post = allPosts.find((p) => p.id === postId);
+    if (!post && payload.openPost) {
+        const { data, error } = await supabase
+            .from('posts')
+            .select(POST_FEED_COLUMN_LIST_FULL.join(', '))
+            .eq('id', postId)
+            .eq('status', 'published')
+            .maybeSingle();
+        if (error) console.warn('Notification post lookup:', error.message || error);
+        post = data || null;
+        if (post) {
+            const fetched = [post];
+            if (typeof mergePostsExpertBadgeFromRpc === 'function') await mergePostsExpertBadgeFromRpc(supabase, fetched);
+            await enrichPostsExpertBadgeFromExpertTable(supabase, fetched);
+            [post] = await hydratePostRowsForDisplay(fetched);
+            allPosts.push(post);
+        }
+    }
     if (!post) {
         if (typeof CustomAlert !== 'undefined' && CustomAlert.show) {
             CustomAlert.show('Post', 'That post is not in your current feed. Try refreshing.', 'info');
@@ -3010,6 +3211,10 @@ async function runNotificationDeepLink(payload) {
         return;
     }
 
+    if (payload.openPost) {
+        openFullPostModal(post.id, post.title, post.body, post.user?.full_name || post.user?.username || '', post.user?.course || '', post.created_at, post.image_url, post.category);
+        return;
+    }
     scrollToPost(postId);
 
     if (openComments) {
@@ -3090,8 +3295,10 @@ function setupEventListeners() {
             searchSuggestionQuery = query;
             postSearchResults = query ? getPostsMatchingSearch(query).slice(0, 6) : [];
             userSearchResults = [];
+            hashtagSearchResults = [];
             renderSearchSuggestions(postSearchResults, [], query);
             void searchUsers(query);
+            void searchHashtagSuggestions(query);
         });
         searchInput.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

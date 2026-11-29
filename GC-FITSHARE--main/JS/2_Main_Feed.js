@@ -1,9 +1,9 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
  * 2_Main_Feed.js — HOME FEED (posts, comments, votes, search, notifications)
- * ═══════════════════════════════════════════════════════════════════════════
+ * ═══════════════════════════════════════════════════════════════════════════ 
  *
- * PURPOSE 
+ * PURPOSE  
  *   Main social feed: load posts, filters, create post, AI moderation hook,
  *   comments tree, bookmarks, reports, wellness prompts, recommendations.
  *
@@ -35,6 +35,10 @@ let userSearchRequestToken = 0;
 let postSearchResults = [];
 let searchSuggestionQuery = '';
 let currentUserIsExpert = false;
+// This page has its own notification toast system — tell 0_Footer.js's
+// global notifier to stay out so toasts don't double up.
+window.gcfsHasOwnNotifier = true;
+
 let currentUserIsAdmin = false;
 let expertWeeklyRemaining = 0;
 /** sessionStorage: open feed post/comments from notification clicks */
@@ -104,6 +108,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         await markSavedBookmarks();
         await loadNotificationBadge();
         startNotificationRealtimeSubscription();
+        // Baseline first (no toast for pre-existing notifs), then poll as a
+        // fallback for when Supabase Realtime isn't enabled on the table.
+        void checkForNewNotifications();
+        if (notifPollTimer) clearInterval(notifPollTimer);
+        notifPollTimer = setInterval(() => {
+            if (!document.hidden) void checkForNewNotifications();
+        }, 20_000);
+        // Catch up immediately when the user returns to the tab
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) void checkForNewNotifications();
+        });
+        window.addEventListener('focus', () => void checkForNewNotifications());
+        void loadNewsForYou();
+        void loadFeedAnnouncements();
     }
 });
 
@@ -219,6 +237,7 @@ function startNotificationRealtimeSubscription() {
             },
             () => {
                 void loadNotificationBadge();
+                void checkForNewNotifications();
             }
         )
         .subscribe((status) => {
@@ -244,7 +263,8 @@ function ensureNotificationsModal() {
                 <button class="modal-close" id="closeNotificationsModal">&times;</button>
             </div>
             <div class="modal-body">
-                <div style="display:flex;justify-content:flex-end;margin-bottom:12px;">
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;">
+                    <button id="clearNotificationsLogBtn" class="btn-secondary" style="padding:8px 12px;font-size:12px;">Clear log</button>
                     <button id="markAllNotificationsReadBtn" class="btn-secondary" style="padding:8px 12px;font-size:12px;">Mark all as read</button>
                 </div>
                 <div id="notificationsList">
@@ -262,6 +282,7 @@ function ensureNotificationsModal() {
         if (e.target === modal) modal.classList.add('hidden');
     });
     document.getElementById('markAllNotificationsReadBtn')?.addEventListener('click', markAllNotificationsRead);
+    document.getElementById('clearNotificationsLogBtn')?.addEventListener('click', clearAllNotifications);
 
     return modal;
 }
@@ -326,7 +347,9 @@ async function openNotificationsModal() {
         }
 
         list.innerHTML = data.map((n) => {
-            const actorName = n.actor?.full_name || n.actor?.username || 'Someone';
+            const actorName = typeof pickDisplayName === 'function'
+                ? pickDisplayName(n.actor || {})
+                : (n.actor?.full_name || n.actor?.username || 'Someone');
             const time = formatDate(n.created_at);
             const notificationIcons = {
                 post_like: '<path d="M7 10v12"/><path d="M15 5.9 14 10h5.6a2 2 0 0 1 1.9 2.6l-2.1 7A2 2 0 0 1 17.5 21H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h2.2l4-7a2 2 0 0 1 3.8.9Z"/>',
@@ -335,7 +358,9 @@ async function openNotificationsModal() {
                 comment_reply: '<path d="m9 17-5-5 5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
                 follow: '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 8v6m3-3h-6"/>',
                 admin_flagged_post: '<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="M12 8v4m0 4h.01"/>',
-                community_article: '<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>'
+                community_article: '<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>',
+                bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+                admin_new_post: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'
             };
             const iconPath = notificationIcons[n.type] || '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M10 21h4"/>';
             const actionBtn = n.type === 'follow' && n.actor?.id
@@ -343,14 +368,36 @@ async function openNotificationsModal() {
                 : '';
             const hasPost = !!n.post_id;
             let jumpBtn = '';
-            if (hasPost && n.type === 'comment_reply') {
+            if (hasPost && (n.type === 'comment_reply' || n.type === 'comment')) {
                 jumpBtn = `<button type="button" class="btn-secondary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="${n.comment_id || ''}" style="padding:6px 10px;font-size:12px;">Open comments</button>`;
-            } else if (hasPost && n.type === 'post_like') {
+            } else if (hasPost && (n.type === 'post_like' || n.type === 'bookmark')) {
                 jumpBtn = `<button type="button" class="btn-secondary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="" data-open-post-only="1" style="padding:6px 10px;font-size:12px;">View post</button>`;
             }
             const communityBtn = n.type === 'community_article'
                 ? `<button type="button" class="btn-secondary notif-open-community" style="padding:6px 10px;font-size:12px;">View in Community</button>`
                 : '';
+            // Deep-link: clicking takes the user straight to the related page
+            const notifLinks = {
+                counselling_booking_request:      ['Open booking request', '/guidance-counselling'],
+                counselling_booking_approved:     ['View session', '/guidance-counselling'],
+                counselling_booking_rejected:     ['View request', '/guidance-counselling'],
+                counselling_booking_cancelled:    ['View booking', '/guidance-counselling'],
+                admin_flagged_post:               ['Open Admin Dashboard', '/admin'],
+                admin_reported_account:           ['Open Admin Dashboard', '/admin'],
+                expert_application:               ['Review application', '/admin'],
+                expert_application_result:        ['View application', '/expert-application'],
+                expert_status_revoked:            ['View profile', '/profile'],
+                expert_post_badge:                hasPost ? ['View post', null] : null
+            };
+            const linkDef = notifLinks[n.type];
+            let linkBtn = '';
+            if (linkDef) {
+                if (linkDef[1]) {
+                    linkBtn = `<button type="button" class="btn-primary notif-nav-link" data-href="${linkDef[1]}" style="padding:6px 10px;font-size:12px;">${linkDef[0]}</button>`;
+                } else if (hasPost) {
+                    linkBtn = `<button type="button" class="btn-primary notif-open-thread" data-post-id="${n.post_id}" data-comment-id="" data-open-post-only="1" style="padding:6px 10px;font-size:12px;">${linkDef[0]}</button>`;
+                }
+            }
             const isUnread = !n.is_read;
             return `
                 <div class="notif-card ${isUnread ? 'notif-unread' : 'notif-read'}">
@@ -363,7 +410,7 @@ async function openNotificationsModal() {
                         <small class="notif-time">${time}</small>
                     </div>
                     <div class="notif-card-actions">
-                        ${jumpBtn}${actionBtn}${communityBtn}
+                        ${linkBtn}${jumpBtn}${actionBtn}${communityBtn}
                     </div>
                 </div>`;
         }).join('');
@@ -411,6 +458,16 @@ async function openNotificationsModal() {
             });
         });
 
+        list.querySelectorAll('.notif-nav-link').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const href = btn.getAttribute('data-href');
+                if (!href) return;
+                document.getElementById('notificationsModal')?.classList.add('hidden');
+                window.location.href = href;
+            });
+        });
+
         list.querySelectorAll('.notif-card').forEach((card) => {
             const btn = card.querySelector('.notif-open-thread');
             if (!btn) return;
@@ -441,6 +498,131 @@ async function markAllNotificationsRead(showToast = true) {
     }
 }
 
+// ─── Real-time notification toasts ───────────────────────────────────────────
+let lastSeenNotificationId = null;
+let notifPollTimer = null;
+let notifAudioCtx = null;
+
+async function fetchLatestNotification() {
+    const { data, error } = await supabase
+        .from('notifications')
+        .select('id, title, message, type, created_at')
+        .eq('user_id', currentUser.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (error) throw error;
+    return data || null;
+}
+
+/**
+ * Polls for the newest notification. First call only sets the baseline so old
+ * notifications don't spam toasts; later calls toast+sound on genuinely new ones.
+ */
+async function checkForNewNotifications() {
+    if (!supabase || !currentUser?.id || !notificationsFeatureAvailable) return;
+    try {
+        const latest = await fetchLatestNotification();
+        if (!latest) {
+            lastSeenNotificationId = null;
+            return;
+        }
+        if (lastSeenNotificationId === null) {
+            lastSeenNotificationId = latest.id;
+            return;
+        }
+        if (latest.id !== lastSeenNotificationId) {
+            lastSeenNotificationId = latest.id;
+            showNotificationToast(latest);
+            playNotificationSound();
+            void loadNotificationBadge();
+        }
+    } catch (err) {
+        console.warn('Notification poll:', err?.message || err);
+    }
+}
+
+function showNotificationToast(n) {
+    let wrap = document.getElementById('notifToastWrap');
+    if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'notifToastWrap';
+        wrap.setAttribute('aria-live', 'polite');
+        document.body.appendChild(wrap);
+    }
+    const el = document.createElement('div');
+    el.className = 'notif-toast';
+    el.innerHTML = `
+        <div class="notif-toast-title">${escapeHtml(n.title || 'Notification')}</div>
+        <div class="notif-toast-msg">${escapeHtml(n.message || '')}</div>
+        <div class="notif-toast-time">just now</div>`;
+    el.addEventListener('click', () => {
+        el.remove();
+        openNotificationsModal();
+    });
+    wrap.appendChild(el);
+    while (wrap.children.length > 3) wrap.firstChild.remove();
+    setTimeout(() => {
+        el.classList.add('notif-toast-hide');
+        setTimeout(() => el.remove(), 350);
+    }, 6000);
+}
+
+function playNotificationSound() {
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        notifAudioCtx = notifAudioCtx || new Ctx();
+        if (notifAudioCtx.state === 'suspended') void notifAudioCtx.resume();
+        const t = notifAudioCtx.currentTime;
+        [880, 660].forEach((freq, i) => {
+            const osc = notifAudioCtx.createOscillator();
+            const gain = notifAudioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            const start = t + i * 0.12;
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(0.15, start + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+            osc.connect(gain).connect(notifAudioCtx.destination);
+            osc.start(start);
+            osc.stop(start + 0.4);
+        });
+    } catch (err) {
+        console.warn('Notification sound:', err?.message || err);
+    }
+}
+
+/** Delete every notification for the current user ("Clear log"). */
+async function clearAllNotifications() {
+    if (!notificationsFeatureAvailable) return;
+    let proceed = true;
+    if (typeof CustomAlert !== 'undefined' && typeof CustomAlert.confirm === 'function') {
+        proceed = await CustomAlert.confirm(
+            'Clear notification log',
+            'Permanently delete all your notifications? This cannot be undone.',
+            { confirmText: 'Clear', cancelText: 'Cancel', danger: true }
+        );
+    } else {
+        proceed = confirm('Delete all notifications?');
+    }
+    if (!proceed) return;
+    try {
+        const { error } = await supabase
+            .from('notifications')
+            .delete()
+            .eq('user_id', currentUser.id);
+        if (error) throw error;
+        lastSeenNotificationId = null;
+        await loadNotificationBadge();
+        openNotificationsModal();
+        CustomAlert.show('Notifications', 'Notification log cleared.', 'success');
+    } catch (err) {
+        console.error('Clear notifications error:', err);
+        CustomAlert.show('Error', 'Failed to clear notifications.');
+    }
+}
+
 const POST_FEED_COLUMN_LIST_FULL = [
     'id',
     'user_id',
@@ -452,7 +634,10 @@ const POST_FEED_COLUMN_LIST_FULL = [
     'created_at',
     'expert_endorsed_at',
     'expert_endorsed_by',
-    'is_expert_approved'
+    'is_expert_approved',
+    'repost_of',
+    'repost_caption',
+    'visibility'
 ];
 
 const POST_FEED_COLUMN_LIST_NO_APPROVED_FLAG = [
@@ -553,6 +738,38 @@ async function loadPosts() {
         const adminIdSet =
             typeof fetchAdminUserIdsSet === 'function' ? await fetchAdminUserIdsSet(supabase) : new Set();
 
+        // Reposts display the ORIGINAL author's identity (like Facebook).
+        // Map: repost post id -> original author's user row.
+        const repostOriginalIds = [...new Set(
+            (allPosts || []).filter(p => p.repost_of).map(p => p.repost_of)
+        )];
+        const repostAuthorByPostId = new Map();
+        if (repostOriginalIds.length) {
+            try {
+                const { data: origPosts } = await supabase
+                    .from('posts')
+                    .select('id, user_id')
+                    .in('id', repostOriginalIds);
+                const origUserIdByPost = new Map((origPosts || []).map(p => [p.id, p.user_id]));
+                const origUserIds = [...new Set((origPosts || []).map(p => p.user_id).filter(Boolean))];
+                let origUsers = [];
+                if (origUserIds.length) {
+                    const { data: users } = await supabase
+                        .from('users')
+                        .select('id, full_name, email, avatar_url, username, course, is_expert, is_admin')
+                        .in('id', origUserIds);
+                    origUsers = users || [];
+                }
+                const origUserById = new Map(origUsers.map(u => [u.id, u]));
+                for (const p of allPosts) {
+                    if (!p.repost_of) continue;
+                    const ouid = origUserIdByPost.get(p.repost_of);
+                    const u = ouid ? origUserById.get(ouid) : null;
+                    if (u) repostAuthorByPostId.set(p.id, u);
+                }
+            } catch (_) { /* repost author lookup is best-effort */ }
+        }
+
         if (allPosts.length > 0) {
             allPosts = await Promise.all(allPosts.map(async (post) => {
                 try {
@@ -599,6 +816,23 @@ async function loadPosts() {
                         is_expert: !!(baseUser.is_expert) || (post.user_id === currentUser?.id && currentUserIsExpert),
                         is_admin: mergedAdmin || (post.user_id === currentUser?.id && currentUserIsAdmin)
                     };
+
+                    // Repost: swap displayed author to the original poster,
+                    // keep the reposter's name for the "Reposted by" banner.
+                    const origUser = repostAuthorByPostId.get(post.id);
+                    if (origUser) {
+                        post.repost_actor_name =
+                            post.user?.full_name || post.user?.username || '';
+                        post.user = {
+                            ...origUser,
+                            is_expert: !!origUser.is_expert || (origUser.id === currentUser?.id && currentUserIsExpert),
+                            is_admin:
+                                (typeof mergeIsAdminFlag === 'function'
+                                    ? mergeIsAdminFlag(origUser.id, !!origUser.is_admin, adminIdSet)
+                                    : !!origUser.is_admin) ||
+                                (origUser.id === currentUser?.id && currentUserIsAdmin)
+                        };
+                    }
 
                     post.upvotes_count   = upvotes      || 0;
                     post.downvotes_count = downvotes    || 0;
@@ -822,7 +1056,6 @@ function renderSearchSuggestions(posts, users, queryText) {
             : (user.is_admin ? ' <span class="search-user-admin">Admin</span>' : '');
         return `
             <button class="search-user-item" type="button" role="option" aria-selected="false" data-user-id="${escapeHtml(String(user.id || ''))}">
-                <div class="search-user-avatar">${escapeHtml(displayName.slice(0, 1).toUpperCase())}</div>
                 <div class="search-user-meta">
                     <div class="search-user-name search-user-name-row">${escapeHtml(displayName)}${expertBadge}${adminBadge}</div>
                     <div class="search-user-sub">${escapeHtml(subtitle)}</div>
@@ -859,7 +1092,8 @@ function renderSearchSuggestions(posts, users, queryText) {
         });
     });
 
-    dropdown.querySelectorAll('.search-user-item').forEach(button => {
+    dropdown.querySelectorAll('.search-user-item').forEach((button, index) => {
+        button.prepend(createDirectoryAvatar(users[index]));
         button.addEventListener('click', () => {
             const userId = button.getAttribute('data-user-id');
             if (!userId) return;
@@ -917,7 +1151,7 @@ async function searchUsers(query) {
     try {
         const { data, error } = await supabase
             .from('users')
-            .select('id, full_name, username, course, is_expert, is_admin')
+            .select('id, full_name, username, course, avatar_url, is_expert, is_admin')
             .or(`full_name.ilike.%${queryText}%,username.ilike.%${queryText}%,course.ilike.%${queryText}%`)
             .limit(8);
 
@@ -955,10 +1189,10 @@ async function loadTrendingPosts() {
                 ((b.upvotes_count||0) + (b.comments_count||0)) -
                 ((a.upvotes_count||0) + (a.comments_count||0))
             )
-            .slice(0, 8);
+            .slice(0, 5);
 
         container.innerHTML = trending.map(post => `
-            <div class="trending-post-item" onclick="scrollToPost('${post.id}')">
+            <div class="trending-post-item" onclick="openTrendingPost('${post.id}')">
                 <div class="trending-post-title">${escapeHtml(post.title || '')}</div>
                 <div class="trending-post-stats">
                     <span>▲ ${post.upvotes_count || 0}</span>
@@ -971,12 +1205,108 @@ async function loadTrendingPosts() {
     }
 }
 
+/** Opens a trending post in the full-post popup (same modal as feed posts). */
+function openTrendingPost(postId) {
+    const post = allPosts.find((p) => p.id === postId);
+    if (!post) return;
+    openFullPostModal(
+        post.id,
+        post.title,
+        post.body,
+        post.user?.full_name || post.user?.username || null,
+        post.user?.course || null,
+        post.created_at,
+        post.image_url,
+        post.category
+    );
+}
+
+// ─── News For You (community articles matched to user interests) ─────────────
+async function loadNewsForYou() {
+    const section = document.getElementById('newsForYouSection');
+    const list = document.getElementById('newsForYouList');
+    if (!section || !list) return;
+
+    try {
+        const { data: articles, error } = await supabase
+            .from('community_articles')
+            .select('id, title, summary, source_url, image_url, source_name, published_at')
+            .order('published_at', { ascending: false })
+            .limit(40);
+        if (error) throw error;
+        if (!articles || !articles.length) {
+            section.style.display = 'none';
+            return;
+        }
+
+        // Build the user's interest blob for matching.
+        let interestBlob = '';
+        try {
+            const { data: wp } = await supabase
+                .from('wellness_profiles')
+                .select('content_interests, interests_text, experience_story, bio')
+                .eq('user_id', currentUser.id)
+                .maybeSingle();
+            if (wp) {
+                interestBlob = [
+                    wp.interests_text,
+                    wp.experience_story,
+                    wp.bio,
+                    ...(Array.isArray(wp.content_interests) ? wp.content_interests : [])
+                ].filter(Boolean).join(' ');
+            }
+        } catch (_) { /* wellness profile optional */ }
+
+        const tokens =
+            typeof extractFeedPersonalizationTokens === 'function'
+                ? extractFeedPersonalizationTokens(interestBlob)
+                : [];
+
+        const scored = articles.map((a) => {
+            const text = `${a.title || ''} ${a.summary || ''} ${a.source_name || ''}`.toLowerCase();
+            let hits = 0;
+            for (const t of tokens) {
+                if (t.length > 2 && text.includes(t)) hits++;
+            }
+            // Tiny recency boost so ties favor newer articles.
+            const ageHours = (Date.now() - new Date(a.published_at).getTime()) / 36e5;
+            return { ...a, score: hits * 2 + Math.max(0, 2 - ageHours / 72) };
+        });
+
+        scored.sort((a, b) => b.score - a.score);
+        const top = scored.slice(0, 5);
+
+        list.innerHTML = top.map((a) => {
+            const href = a.source_url
+                ? escapeHtml(a.source_url)
+                : '/community';
+            const img = a.image_url
+                ? `<img class="news-for-you-thumb" src="${escapeHtml(a.image_url)}" alt="" loading="lazy" onerror="this.remove()">`
+                : '';
+            const date = a.published_at ? new Date(a.published_at).toLocaleDateString() : '';
+            return `
+                <a class="news-for-you-item" href="${href}" target="_blank" rel="noopener">
+                    ${img}
+                    <div class="news-for-you-text">
+                        <div class="news-for-you-title">${escapeHtml(a.title || 'Untitled')}</div>
+                        <div class="news-for-you-meta">${escapeHtml(a.source_name || 'Community')} · ${escapeHtml(date)}</div>
+                    </div>
+                </a>`;
+        }).join('');
+
+        section.style.display = '';
+    } catch (err) {
+        console.warn('News For You:', err?.message || err);
+        section.style.display = 'none';
+    }
+}
+
 // ─── Create Post Card ─────────────────────────────────────────────────────────
 const CATEGORY_META = {
     nutrition:        { label: 'Nutrition',        color: '#FF6B6B' },
     fitness:          { label: 'Fitness',           color: '#4ECDC4' },
     mental_wellness:  { label: 'Mental Wellness',  color: '#95E1D3' },
-    productivity:     { label: 'Productivity',      color: '#FFE66D' }
+    productivity:     { label: 'Productivity',      color: '#CA8A04' }
 };
 
 function getCategoryBadge(categoryId) {
@@ -986,23 +1316,11 @@ function getCategoryBadge(categoryId) {
 }
 
 function buildPostAvatarHtml(user, initials) {
-    const raw = user?.avatar_url ? String(user.avatar_url).trim() : '';
-    let url = raw;
-    if (raw && !/^https?:\/\//i.test(raw)) {
-        const storagePrefix = /^\/?storage\/v1\/object\/public\/profile-pictures\//i;
-        if (storagePrefix.test(raw)) {
-            url = `${SUPABASE_URL}/storage/v1/object/public/profile-pictures/${encodeURI(raw.replace(storagePrefix, ''))}`;
-        } else {
-            const path = raw.replace(/^profile-pictures\//i, '');
-            url = path.startsWith('profiles/')
-                ? supabase?.storage?.from('profile-pictures').getPublicUrl(path)?.data?.publicUrl || ''
-                : '';
-        }
-    }
+    const url = resolveProfileAvatarUrl(user?.avatar_url);
     if (url) {
-        return `<img class="post-avatar post-avatar-img" src="${escapeHtml(url)}" alt="" width="45" height="45" loading="lazy" referrerpolicy="no-referrer">`;
+        return `<img class="post-avatar post-avatar-img" src="${escapeHtml(url).replace(/"/g, '&quot;')}" alt="" width="45" height="45" loading="lazy" referrerpolicy="no-referrer">`;
     }
-    return `<div class="post-avatar post-avatar-fallback">${initials}</div>`;
+    return `<div class="post-avatar post-avatar-fallback">${escapeHtml(initials)}</div>`;
 }
 
 function createPostElement(post) {
@@ -1058,16 +1376,23 @@ function createPostElement(post) {
             .join('')
         : '';
 
+    const isRepost = !!post.repost_of;
+    const repostBanner = isRepost ? `
+        <div class="repost-banner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+            <span>Reposted${post.repost_actor_name ? ` by ${escapeHtml(post.repost_actor_name)}` : ''}${post.visibility === 'followers' ? ' · Followers only' : ''}</span>
+        </div>
+        ${post.repost_caption ? `<p class="repost-caption">${escapeHtml(post.repost_caption)}</p>` : ''}` : '';
+
     // FIX: use body not content
     const bodyPreview = body ? body.substring(0, 300) : '';
     const hasMore     = body && body.length > 300;
 
-    // ── date string ──
+    // ── relative timestamp ("11h ago" / "Yesterday" / date) ──
     const dateStr = created_at
-        ? new Date(created_at).toLocaleDateString('en-US', {
-            month: 'short', day: 'numeric',
-            hour: 'numeric', minute: '2-digit'
-          })
+        ? (typeof formatPostTimestamp === 'function'
+            ? formatPostTimestamp(created_at)
+            : new Date(created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))
         : 'Just now';
 
     const el = document.createElement('div');
@@ -1077,7 +1402,7 @@ function createPostElement(post) {
 
     el.innerHTML = `
         <div class="post-header">
-            <button class="post-author-info author-link-btn" data-user-id="${post.user_id}" title="View profile">
+            <button class="post-author-info author-link-btn" data-user-id="${post.user?.id || post.user_id}" title="View profile">
                 ${buildPostAvatarHtml(user, initials)}
                 <div class="post-author-details">
                     <div class="post-author-name">
@@ -1104,6 +1429,7 @@ function createPostElement(post) {
             </div>
         </div>
 
+        ${repostBanner}
         ${category ? `<div class="post-category">${getCategoryBadge(category)}</div>` : ''}
         ${expertApprovedStrip}
         <h3 class="post-title">${escapeHtml(title || '')}</h3>
@@ -1139,6 +1465,11 @@ function createPostElement(post) {
                         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
                     </svg>
                 </button>
+                <button class="post-action-btn repost-action-btn" data-post-id="${id}" title="Repost to your feed" aria-label="Repost to feed">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                        <polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                    </svg>
+                </button>
             </div>
             
         </div>
@@ -1151,11 +1482,12 @@ function createPostElement(post) {
     el.querySelector('.menu-toggle').addEventListener('click',  (e) => togglePostMenu(e));
     el.querySelector('.report-btn')?.addEventListener('click', (e) => openReportModal(e, id));
     el.querySelector('.share-btn').addEventListener('click',    (e) => sharePost(e, id, post));
+    el.querySelector('.repost-action-btn')?.addEventListener('click', () => openRepostModal(post));
     el.querySelector('.bookmark-btn').addEventListener('click', () => toggleBookmark(id, el));
     el.querySelector('.author-link-btn')?.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        navigateToUserProfile(post.user_id);
+        navigateToUserProfile(post.user?.id || post.user_id);
     });
     const delBtn = el.querySelector('.delete-btn');
     if (delBtn) delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteMyPost(id); });
@@ -1303,6 +1635,7 @@ async function toggleBookmark(postId, cardEl) {
             });
             btn.setAttribute('fill', 'currentColor');
             cardEl.querySelector('.bookmark-btn').classList.add('bookmarked');
+            void tryNotifyPostOwnerBookmark(postId);
         }
     } catch (err) {
         console.error('Bookmark error:', err);
@@ -1428,14 +1761,21 @@ async function createPostLikeNotification(postId) {
 
         if (!targetUserId || targetUserId === currentUser.id) return;
 
-        let actorName = currentUser?.user_metadata?.full_name || '';
+        let actorName = '';
+        if (currentUser?.user_metadata?.full_name) {
+            const metaName = currentUser.user_metadata.full_name.trim();
+            const metaLocal = (currentUser.email || '').split('@')[0].trim();
+            actorName = metaName !== metaLocal ? metaName : '';
+        }
         if (!actorName) {
             const { data: actorRow } = await supabase
                 .from('users')
                 .select('full_name, username, email')
                 .eq('id', currentUser.id)
                 .maybeSingle();
-            actorName = actorRow?.full_name || actorRow?.username || actorRow?.email?.split('@')?.[0] || 'Someone';
+            actorName = typeof pickDisplayName === 'function'
+                ? pickDisplayName(actorRow || { email: currentUser.email })
+                : (actorRow?.full_name || actorRow?.username || actorRow?.email?.split('@')?.[0] || 'Someone');
         }
 
         const titlePreview = postTitle ? ` "${postTitle.substring(0, 60)}${postTitle.length > 60 ? '...' : ''}"` : '';
@@ -1581,131 +1921,6 @@ async function openCommentThread(postId, post, opts = {}) {
     await loadComments(postId);
 }
 
-const COMMENT_REPLY_PREVIEW_LIMIT = 3;
-
-function escapeMentionRegExp(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Highlights @mentions after escaping (safe).
- * A reply's leading @Name is highlighted in full. Every other @mention is a single
- * username token, so the reply text that follows (for example "Hi") stays unstyled.
- */
-function formatCommentBodyDisplay(raw, mentionName) {
-    let formatted = escapeHtml(raw || '');
-    const name = String(mentionName || '').trim().replace(/\s+/g, ' ');
-    if (name) {
-        const escapedName = escapeHtml(name);
-        const replyMention = new RegExp(
-            `^@${escapeMentionRegExp(escapedName)}(?=$|[\\s]|[.,!?;:])`,
-            'i'
-        );
-        formatted = formatted.replace(
-            replyMention,
-            (match) => `<span class="comment-mention">${match}</span>`
-        );
-    }
-    formatted = formatted.replace(
-        /(^|[\s])@([^\s@<>.,!?;:]+)(?=$|[\s]|[.,!?;:])/g,
-        (full, lead, mention, offset, str) => {
-            const before = str.slice(0, offset);
-            const opens = (before.match(/<span class="comment-mention">/g) || []).length;
-            const closes = (before.match(/<\/span>/g) || []).length;
-            if (opens > closes) return full;
-            return `${lead}<span class="comment-mention">@${mention}</span>`;
-        }
-    );
-    // Apply basic markdown formatting
-    formatted = formatted
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-        .replace(/__([^_]+)__/g, '<u>$1</u>');
-    return formatted;
-}
-
-function buildCommentTreeHtml(comments, postId) {
-    const byId = new Map((comments || []).map((c) => [c.id, c]));
-    const byParent = new Map();
-    comments.forEach((c) => {
-        const pid = c.parent_comment_id || '__root__';
-        if (!byParent.has(pid)) byParent.set(pid, []);
-        byParent.get(pid).push(c);
-    });
-    byParent.forEach((arr) => {
-        arr.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-    });
-
-    const roots = byParent.get('__root__') || [];
-
-    function renderChildReplyBlocks(parentCommentId, kids, depth) {
-        if (!kids.length) return '';
-        const head = kids.slice(0, COMMENT_REPLY_PREVIEW_LIMIT);
-        const tail = kids.slice(COMMENT_REPLY_PREVIEW_LIMIT);
-        const extraId = `replies-extra-${parentCommentId}`;
-        const headHtml = head.map((k) => renderNode(k, depth)).join('');
-        const tailHtml = tail.length
-            ? `<button type="button" class="btn-show-more-replies" data-replies-extra="${extraId}" data-hidden-count="${tail.length}" aria-expanded="false">See ${tail.length} more ${tail.length === 1 ? 'reply' : 'replies'}</button>
-                <div class="comment-replies-extra" id="${extraId}" hidden>${tail.map((k) => renderNode(k, depth)).join('')}</div>`
-            : '';
-        return `<div class="comment-replies-cluster" data-nesting-depth="${depth}">
-            ${headHtml}
-            ${tailHtml}
-        </div>`;
-    }
-
-    function renderNode(c, depth) {
-        const authorName = c.user?.full_name || c.user?.username || 'GC Student';
-        const safeAuthor = escapeHtml(authorName);
-        const attrAuthor = escapeHtml(authorName);
-        const commentAuthorExpert =
-            !!(c.user?.is_expert) ||
-            (c.user_id === currentUser?.id && currentUserIsExpert);
-        const commentAuthorAdmin =
-            !!(c.user?.is_admin) ||
-            (c.user_id === currentUser?.id && currentUserIsAdmin);
-        const commentExpertBadge =
-            commentAuthorExpert && typeof getExpertUserBadgeSvg === 'function'
-                ? getExpertUserBadgeSvg(`${postId}-${c.id}`)
-                : commentAuthorExpert
-                  ? '<span class="expert-badge-fallback">Expert</span>'
-                  : '';
-        const commentAdminBadge =
-            commentAuthorAdmin && typeof getAdminUserBadgeHtml === 'function'
-                ? getAdminUserBadgeHtml(`c-${postId}-${c.id}`)
-                : commentAuthorAdmin
-                  ? '<span class="admin-badge-fallback">Admin</span>'
-                  : '';
-        const parent = c.parent_comment_id ? byId.get(c.parent_comment_id) : null;
-        const parentAuthor = parent
-            ? parent.user?.full_name || parent.user?.username || 'User'
-            : '';
-        const replyToLine = parent
-            ? `<div class="comment-reply-to">Replying to <strong>${escapeHtml(parentAuthor)}</strong></div>`
-            : '';
-        const kids = byParent.get(c.id) || [];
-        const replyBtn = currentUser
-            ? `<button type="button" class="btn-reply" data-comment-id="${c.id}" data-author-name="${attrAuthor}">Reply</button>`
-            : '';
-        const nested = kids.length ? renderChildReplyBlocks(c.id, kids, depth + 1) : '';
-        const depthCls = `comment-depth-${Math.min(depth, 8)}`;
-        return `
-            <div class="comment-thread ${depth > 0 ? 'comment-thread--nested' : ''} ${depthCls}" data-comment-id="${c.id}" style="--thread-depth:${depth}">
-                ${replyToLine}
-                <div class="comment-header">
-                    <strong>${safeAuthor}</strong>
-                    ${commentExpertBadge}
-                    ${commentAdminBadge}
-                    <small>${formatDate(c.created_at)}</small>
-                </div>
-                <p class="comment-text">${formatCommentBodyDisplay(c.body, parentAuthor)}</p>
-                <div class="comment-actions">${replyBtn}</div>
-                ${nested}
-            </div>`;
-    }
-
-    return roots.map((c) => renderNode(c, 0)).join('');
-}
 
 async function loadComments(postId) {
     try {
@@ -1751,14 +1966,21 @@ async function tryNotifyCommentReplyRecipient(postId, parentCommentId, newCommen
             .maybeSingle();
         if (error || !parent?.user_id || parent.user_id === currentUser.id) return;
 
-        let actorName = currentUser?.user_metadata?.full_name || '';
+        let actorName = '';
+        if (currentUser?.user_metadata?.full_name) {
+            const metaName = currentUser.user_metadata.full_name.trim();
+            const metaLocal = (currentUser.email || '').split('@')[0].trim();
+            actorName = metaName !== metaLocal ? metaName : '';
+        }
         if (!actorName) {
             const { data: actorRow } = await supabase
                 .from('users')
                 .select('full_name, username, email')
                 .eq('id', currentUser.id)
                 .maybeSingle();
-            actorName = actorRow?.full_name || actorRow?.username || actorRow?.email?.split('@')?.[0] || 'Someone';
+            actorName = typeof pickDisplayName === 'function'
+                ? pickDisplayName(actorRow || { email: currentUser.email })
+                : (actorRow?.full_name || actorRow?.username || actorRow?.email?.split('@')?.[0] || 'Someone');
         }
 
         const row = {
@@ -1777,6 +1999,78 @@ async function tryNotifyCommentReplyRecipient(postId, parentCommentId, newCommen
         if (nErr) throw nErr;
     } catch (err) {
         console.warn('Comment reply notification skipped:', err?.message || err);
+    }
+}
+
+// Resolve a display name for the current user (notifications).
+async function getCurrentActorName() {
+    try {
+        const { data } = await supabase
+            .from('users')
+            .select('full_name, username, email')
+            .eq('id', currentUser.id)
+            .maybeSingle();
+        if (typeof pickDisplayName === 'function') {
+            return pickDisplayName(data || { email: currentUser?.email });
+        }
+        return data?.full_name || data?.username || data?.email?.split('@')?.[0] || 'Someone';
+    } catch (_) {
+        return currentUser?.email?.split('@')?.[0] || 'Someone';
+    }
+}
+
+// Notify the post owner when someone leaves a top-level comment.
+async function tryNotifyPostOwnerComment(postId, newCommentId) {
+    if (!currentUser?.id || !postId) return;
+    try {
+        const post = allPosts.find(p => p.id === postId)
+            || (await supabase.from('posts').select('user_id').eq('id', postId).maybeSingle()).data;
+        if (!post?.user_id || post.user_id === currentUser.id) return;
+
+        const actorName = await getCurrentActorName();
+        const row = {
+            user_id: post.user_id,
+            actor_id: currentUser.id,
+            type: 'comment',
+            title: 'New comment on your post',
+            message: `${actorName} commented on your post.`,
+            is_read: false,
+            post_id: postId,
+            comment_id: newCommentId || null
+        };
+        const { error: nErr } = typeof insertNotificationRow === 'function'
+            ? await insertNotificationRow(supabase, row)
+            : await supabase.from('notifications').insert(row);
+        if (nErr) throw nErr;
+    } catch (err) {
+        console.warn('Post comment notification skipped:', err?.message || err);
+    }
+}
+
+// Notify the post owner when someone bookmarks their post.
+async function tryNotifyPostOwnerBookmark(postId) {
+    if (!currentUser?.id || !postId) return;
+    try {
+        const post = allPosts.find(p => p.id === postId)
+            || (await supabase.from('posts').select('user_id').eq('id', postId).maybeSingle()).data;
+        if (!post?.user_id || post.user_id === currentUser.id) return;
+
+        const actorName = await getCurrentActorName();
+        const row = {
+            user_id: post.user_id,
+            actor_id: currentUser.id,
+            type: 'bookmark',
+            title: 'Your post was bookmarked',
+            message: `${actorName} saved your post to their bookmarks.`,
+            is_read: false,
+            post_id: postId
+        };
+        const { error: nErr } = typeof insertNotificationRow === 'function'
+            ? await insertNotificationRow(supabase, row)
+            : await supabase.from('notifications').insert(row);
+        if (nErr) throw nErr;
+    } catch (err) {
+        console.warn('Bookmark notification skipped:', err?.message || err);
     }
 }
 
@@ -1873,6 +2167,8 @@ async function submitComment(postId, button) {
 
         if (parentId) {
             await tryNotifyCommentReplyRecipient(postId, parentId, newCommentId);
+        } else {
+            await tryNotifyPostOwnerComment(postId, newCommentId);
         }
 
         // update comment count on card
@@ -1914,12 +2210,106 @@ function closeReportModal() {
     currentPostIdToReport = null;
 }
 
+// ─── Repost ("Share in Feed") ────────────────────────────────────────────────
+let repostSourcePost = null;
+
+function openRepostModal(post) {
+    repostSourcePost = post;
+    const captionEl = document.getElementById('repostCaption');
+    if (captionEl) captionEl.value = '';
+    const pub = document.querySelector('input[name="repostVisibility"][value="public"]');
+    if (pub) pub.checked = true;
+    document.getElementById('repostModal')?.classList.remove('hidden');
+}
+
+function closeRepostModal() {
+    document.getElementById('repostModal')?.classList.add('hidden');
+    repostSourcePost = null;
+}
+
+async function submitRepost() {
+    const src = repostSourcePost;
+    const btn = document.getElementById('submitRepostBtn');
+    if (!src?.id) { CustomAlert.show('Error', 'No post selected to repost.'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Reposting…'; }
+
+    try {
+        let original = src;
+        // Ensure we have full content (full-post modal may pass a partial object)
+        if (!original.title && !original.body && !original.image_url) {
+            const { data, error } = await supabase
+                .from('posts')
+                .select('id, user_id, title, body, category, hashtags, image_url')
+                .eq('id', src.id)
+                .single();
+            if (error) throw error;
+            original = data;
+        }
+
+        const caption = document.getElementById('repostCaption')?.value?.trim() || null;
+        const visibility = document.querySelector('input[name="repostVisibility"]:checked')?.value || 'public';
+
+        // Reposts bypass AI review — published immediately.
+        const { error } = await supabase.from('posts').insert([{
+            user_id: currentUser.id,
+            title: original.title || 'Repost',
+            body: original.body || null,
+            image_url: original.image_url || null,
+            hashtags: original.hashtags || null,
+            category: original.category || null,
+            status: 'published',
+            repost_of: original.id,
+            repost_caption: caption,
+            visibility
+        }]);
+        if (error) throw error;
+
+        CustomAlert.show('Reposted!', 'The post is now on your feed.');
+        closeRepostModal();
+        if (typeof loadPosts === 'function') await loadPosts();
+    } catch (err) {
+        console.error('Repost error:', err);
+        CustomAlert.show('Error', 'Could not repost this post.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Repost'; }
+    }
+}
+
+const POST_FONT_MAP = {
+    arial: 'Arial, sans-serif',
+    georgia: 'Georgia, "Times New Roman", serif',
+    verdana: 'Verdana, Geneva, sans-serif',
+    trebuchet: '"Trebuchet MS", Helvetica, sans-serif',
+    courier: '"Courier New", Courier, monospace',
+    times: '"Times New Roman", Times, serif'
+};
+
+const POST_SIZE_MAP = {
+    small: '13px',
+    large: '18px',
+    xlarge: '22px'
+};
+
 function formatMarkdown(text) {
     if (!text) return '';
-    
+
     try {
         let html = escapeHtml(text);
-        
+
+        // Font: [font=georgia]...[/font]
+        html = html.replace(/\[font=([a-z]+)\]([\s\S]*?)\[\/font\]/gi, (m, f, inner) => {
+            const fam = POST_FONT_MAP[String(f).toLowerCase()];
+            return fam ? `<span style="font-family:${fam}">${inner}</span>` : inner;
+        });
+
+        // Size: [size=large]...[/size]
+        html = html.replace(/\[size=(small|large|xlarge)\]([\s\S]*?)\[\/size\]/gi, (m, s, inner) =>
+            `<span style="font-size:${POST_SIZE_MAP[String(s).toLowerCase()]}">${inner}</span>`
+        );
+
+        // Color: [color=#rrggbb]...[/color]
+        html = html.replace(/\[color=(#[0-9a-fA-F]{3,8})\]([\s\S]*?)\[\/color\]/g, '<span style="color:$1">$2</span>');
+
         // Bold: **text**
         html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         
@@ -2007,6 +2397,9 @@ function openFullPostModal(postId, title, body, authorName, authorCourse, create
                 </button>
                 <button class="post-action-btn full-post-share-btn" data-post-id="${postId}" title="Share" aria-label="Share post">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.7 6.8-4.4m-6.8 7 6.8 4.1"/></svg>
+                </button>
+                <button class="post-action-btn full-post-repost-btn" data-post-id="${postId}" title="Repost to your feed" aria-label="Repost to feed">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                 </button>
             </div>
         </div>
@@ -2110,6 +2503,11 @@ function openFullPostModal(postId, title, body, authorName, authorCourse, create
     modal.querySelector('.full-post-share-btn')?.addEventListener('click', (e) => {
         void sharePost(e, postId, sourcePost || { title, body });
     });
+    modal.querySelector('.full-post-repost-btn')?.addEventListener('click', () => {
+        const src = sourcePost || allPosts.find((p) => p.id === postId) || { id: postId, title, body };
+        closeFullPostModal();
+        openRepostModal(src);
+    });
 }
 
 function closeFullPostModal() {
@@ -2154,6 +2552,10 @@ async function submitReport() {
             title: 'New post reported — please review',
             message: 'A user reported a post. Open Admin Dashboard → User-reported posts to review and moderate.'
         });
+
+        // If the reporter is also an admin, surface the toast immediately
+        // instead of waiting for the next realtime/poll tick.
+        void checkForNewNotifications();
 
         CustomAlert.show('Report submitted', 'Thanks. Our team will review this post.');
         closeReportModal();
@@ -2236,8 +2638,14 @@ async function createPost() {
     submitBtn.disabled    = true;
     
     // --- START MODERATION BLOCK ---
-    submitBtn.textContent = 'Scanning content...';
+    // Admins and verified experts are trusted publishers — they autopost
+    // without AI scanning, which also keeps moderation API usage low.
+    const bypassApproval = !!(currentUserIsAdmin || currentUserIsExpert);
     let moderationResult = null;
+    if (bypassApproval) {
+        moderationResult = { approved: true, source: 'trusted-publisher' };
+    } else {
+    submitBtn.textContent = 'Scanning content...';
     try {
         moderationResult = await analyzeContentWithGemini(title, body, hashtags);
 
@@ -2280,6 +2688,7 @@ async function createPost() {
         CustomAlert.show('Moderation unavailable', 'AI moderation is currently unavailable. Please try again in a moment.');
         return;
     }
+    }
     // --- END MODERATION BLOCK ---
 
     submitBtn.textContent = 'Publishing...';
@@ -2311,6 +2720,19 @@ async function createPost() {
         }]).select().single();
 
         if (error) throw error;
+
+        // Alert admins (toast + sound via the notification system) about the new post
+        if (typeof notifyAllAdmins === 'function' && newPost?.id) {
+            const authorName = currentUser?.user_metadata?.full_name
+                || currentUser?.user_metadata?.username
+                || currentUser?.email
+                || 'A user';
+            void notifyAllAdmins({
+                type: 'admin_new_post',
+                title: 'New post published',
+                message: `${authorName} published "${(title || '').slice(0, 80)}" in ${selectedCategory || 'General'}.`
+            });
+        }
 
         if (bypassApproval) {
             CustomAlert.show('Post Created!', 'Your post has been created successfully and is now visible in the feed.');
@@ -2406,9 +2828,82 @@ function addLinePrefix(textarea, prefix) {
     updateContentCounter();
 }
 
+// ─── Post editor undo/redo ───────────────────────────────────────────────────
+// Native textarea undo is destroyed by setRangeText() (toolbar actions), so we
+// keep our own snapshot stack. Keystrokes typed within 1s coalesce into one step.
+function initPostEditorUndo(textarea) {
+    if (!textarea || textarea.dataset.undoBound === '1') return;
+    textarea.dataset.undoBound = '1';
+
+    const undoStack = [];
+    const redoStack = [];
+    const MAX_HISTORY = 100;
+    const COALESCE_MS = 1000;
+
+    const snap = () => ({
+        v: textarea.value,
+        s: textarea.selectionStart ?? textarea.value.length,
+        e: textarea.selectionEnd ?? textarea.value.length
+    });
+
+    let lastSnapshot = snap();
+    let lastKeystrokeAt = 0;
+
+    const applyState = (state) => {
+        textarea.value = state.v;
+        textarea.setSelectionRange(state.s, state.e);
+        lastSnapshot = snap();
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    textarea.addEventListener('input', () => {
+        const now = Date.now();
+        const prev = lastSnapshot;
+        const cur = snap();
+        lastSnapshot = cur;
+        const gap = now - lastKeystrokeAt;
+        lastKeystrokeAt = now;
+        if (prev.v !== cur.v && gap > COALESCE_MS) {
+            undoStack.push(prev);
+            if (undoStack.length > MAX_HISTORY) undoStack.shift();
+            redoStack.length = 0;
+        }
+    });
+
+    textarea.addEventListener('keydown', (e) => {
+        const mod = e.ctrlKey || e.metaKey;
+        if (!mod) return;
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+            e.preventDefault();
+            const prev = undoStack.pop();
+            if (!prev) return;
+            redoStack.push(snap());
+            applyState(prev);
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+            e.preventDefault();
+            const next = redoStack.pop();
+            if (!next) return;
+            undoStack.push(snap());
+            applyState(next);
+        }
+    });
+
+    // Toolbar actions call this BEFORE mutating so the pre-action state is undoable.
+    textarea._postEditorPushUndo = () => {
+        const cur = snap();
+        undoStack.push(cur);
+        if (undoStack.length > MAX_HISTORY) undoStack.shift();
+        redoStack.length = 0;
+        lastSnapshot = cur;
+        lastKeystrokeAt = Date.now();
+    };
+}
+
 function setupPostEditorToolbar() {
     const textarea = document.getElementById('postContent');
     if (!textarea) return;
+    initPostEditorUndo(textarea);
 
     const editorTools = document.querySelectorAll('.editor-tool');
 
@@ -2416,6 +2911,7 @@ function setupPostEditorToolbar() {
         btn.addEventListener('click', () => {
             const format = btn.getAttribute('data-format');
             if (!format) return;
+            textarea._postEditorPushUndo?.();
 
             switch (format) {
                 case 'bold':
@@ -2436,13 +2932,37 @@ function setupPostEditorToolbar() {
                 default:
                     break;
             }
+            // setRangeText doesn't emit input — sync undo baseline + char counter.
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
         });
     });
 
     const colorInput = document.getElementById('postTextColor');
     colorInput?.addEventListener('input', () => {
+        textarea._postEditorPushUndo?.();
         const hex = colorInput.value || '#1dd1a1';
         wrapSelection(textarea, `[color=${hex}]`, '[/color]', 'colored text');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const fontSelect = document.getElementById('postFontFamily');
+    fontSelect?.addEventListener('change', () => {
+        const font = fontSelect.value;
+        if (!font) return;
+        textarea._postEditorPushUndo?.();
+        wrapSelection(textarea, `[font=${font}]`, '[/font]', 'sample text');
+        fontSelect.value = '';
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const sizeSelect = document.getElementById('postFontSize');
+    sizeSelect?.addEventListener('change', () => {
+        const size = sizeSelect.value;
+        if (!size) return;
+        textarea._postEditorPushUndo?.();
+        wrapSelection(textarea, `[size=${size}]`, '[/size]', 'sample text');
+        sizeSelect.value = '';
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
 }
 
@@ -2634,6 +3154,14 @@ function setupEventListeners() {
     document.getElementById('cancelReportBtn')?.addEventListener('click', closeReportModal);
     document.getElementById('closeReportModal')?.addEventListener('click', closeReportModal);
 
+    // repost modal
+    document.getElementById('submitRepostBtn')?.addEventListener('click', submitRepost);
+    document.getElementById('cancelRepostBtn')?.addEventListener('click', closeRepostModal);
+    document.getElementById('closeRepostModal')?.addEventListener('click', closeRepostModal);
+    document.getElementById('repostModal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'repostModal') closeRepostModal();
+    });
+
     // image upload
     document.getElementById('postImage')?.addEventListener('change', handleImageSelect);
     document.getElementById('removeImageBtn')?.addEventListener('click', removeSelectedImage);
@@ -2656,6 +3184,15 @@ function setupEventListeners() {
 
     // notifications
     document.querySelector('.notification-btn')?.addEventListener('click', openNotificationsModal);
+
+    // announcements
+    document.getElementById('announcementsBtn')?.addEventListener('click', openAnnouncementsHistory);
+    document.getElementById('closeAnnouncementsHistory')?.addEventListener('click', () => {
+        document.getElementById('announcementsHistoryModal')?.classList.add('hidden');
+    });
+    document.getElementById('announcementsHistoryModal')?.addEventListener('click', (e) => {
+        if (e.target.id === 'announcementsHistoryModal') e.target.classList.add('hidden');
+    });
 
     // char counters
     document.getElementById('postTitle')?.addEventListener('input', (e) => {
@@ -2709,6 +3246,7 @@ async function saveWellnessProfile() {
     const interests = Array.from(document.querySelectorAll('input[name="content_interests"]:checked'))
         .map(cb => cb.value);
     const bio = document.getElementById('wellnessBio')?.value?.trim() || null;
+    const interestsText = document.getElementById('wellnessInterestsText')?.value?.trim() || null;
     const personality_snapshot =
         typeof readLifestylePersonalitySnapshot === 'function' ? readLifestylePersonalitySnapshot('feed') : {};
     const experience_story =
@@ -2722,6 +3260,7 @@ async function saveWellnessProfile() {
             health_preferences: healthPrefs,
             content_interests: interests,
             bio: bio,
+            interests_text: interestsText,
             personality_snapshot,
             experience_story,
             updated_at: new Date().toISOString()
@@ -2770,14 +3309,18 @@ function lifestylePersonalityScore(snapshot, textBlob) {
     if (!snapshot || typeof snapshot !== 'object') return 0;
     let s = 0;
     for (const dim of Object.keys(LIFESTYLE_PERSONALITY_KEYWORDS)) {
-        const val = snapshot[dim];
-        const words = LIFESTYLE_PERSONALITY_KEYWORDS[dim]?.[val];
-        if (!words) continue;
-        for (const w of words) {
-            if (textBlob.includes(w)) s += 0.4;
+        const raw = snapshot[dim];
+        // New snapshots store arrays (multi-select); legacy rows store a string.
+        const vals = Array.isArray(raw) ? raw : raw ? [raw] : [];
+        for (const val of vals) {
+            const words = LIFESTYLE_PERSONALITY_KEYWORDS[dim]?.[val];
+            if (!words) continue;
+            for (const w of words) {
+                if (textBlob.includes(w)) s += 0.4;
+            }
         }
     }
-    return Math.min(3.5, s);
+    return Math.min(5, s);
 }
 
 function tokenOverlapScore(textBlob, tokens) {
@@ -2834,10 +3377,18 @@ async function getPersonalizedRecommendations(sourcePosts, limit = 10) {
             typeof extractFeedPersonalizationTokens === 'function'
                 ? extractFeedPersonalizationTokens(personalizeBlob)
                 : [];
+        // Free-text "what topics interest you" — strongest personalization signal.
+        const interestText = typeof profile.interests_text === 'string' ? profile.interests_text : '';
+        const interestTokens =
+            typeof extractFeedPersonalizationTokens === 'function'
+                ? extractFeedPersonalizationTokens(interestText)
+                : [];
 
         let scored = pool.map((post) => {
             let score = 0;
             if (post.category && userCategories.includes(post.category)) score += 3;
+            // Typed interests also match category names directly (e.g. "fitness").
+            if (post.category && interestTokens.includes(post.category)) score += 3;
             const textBlob = `${post.title || ''} ${post.body || ''} ${post.hashtags || ''}`.toLowerCase();
             if (userGoals.includes('weight_loss') && /(fat loss|weight loss|calorie|cardio)/.test(textBlob)) score += 2;
             if (userGoals.includes('muscle_gain') && /(muscle|strength|protein|hypertrophy)/.test(textBlob)) score += 2;
@@ -2847,6 +3398,14 @@ async function getPersonalizedRecommendations(sourcePosts, limit = 10) {
             if (userGoals.includes('flexibility') && /(stretch|yoga|mobility|flex)/.test(textBlob)) score += 1.8;
             score += lifestylePersonalityScore(snapshot, textBlob);
             score += tokenOverlapScore(textBlob, userTokens);
+            // Interest keywords: +0.8 per matching token, capped at 5.
+            if (interestTokens.length) {
+                let interestHits = 0;
+                for (const t of interestTokens) {
+                    if (t.length > 2 && textBlob.includes(t)) interestHits++;
+                }
+                score += Math.min(5, interestHits * 0.8);
+            }
             score += healthPreferenceScore(prefs, textBlob);
             if (post.upvotes_count > 5) score += 1;
             if (post.comments_count > 2) score += 1;
@@ -2857,5 +3416,230 @@ async function getPersonalizedRecommendations(sourcePosts, limit = 10) {
         return scored.slice(0, limit);
     } catch {
         return pool.slice(0, limit);
+    }
+}
+
+// ─── Announcements (admin broadcasts on home feed) ───────────────────────────
+async function loadFeedAnnouncements() {
+    const wrap = document.getElementById('announcementBanner');
+    if (!wrap || !supabase || !currentUser?.id) return;
+    try {
+        const nowIso = new Date().toISOString();
+        const [{ data: anns, error: aErr }, { data: dismissals }] = await Promise.all([
+            supabase
+                .from('announcements')
+                .select('id, title, body, ends_at, created_at')
+                .eq('is_active', true)
+                .lte('starts_at', nowIso)
+                .or(`ends_at.is.null,ends_at.gt.${nowIso}`)
+                .order('created_at', { ascending: false })
+                .limit(5),
+            supabase
+                .from('announcement_dismissals')
+                .select('announcement_id')
+                .eq('user_id', currentUser.id)
+        ]);
+        if (aErr) {
+            console.warn('Announcements:', aErr.message || aErr);
+            return;
+        }
+        const dismissed = new Set((dismissals || []).map((d) => d.announcement_id));
+        const visible = (anns || []).filter((a) => !dismissed.has(a.id));
+        if (!visible.length) {
+            wrap.innerHTML = '';
+            return;
+        }
+        wrap.innerHTML = visible.map((a) => `
+            <div class="announcement-card" data-announcement-id="${a.id}">
+                <div class="announcement-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="m3 11 18-5v12L3 14v-3z"></path><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"></path></svg>
+                </div>
+                <div class="announcement-content">
+                    <strong class="announcement-title">${escapeHtml(a.title)}</strong>
+                    ${a.body ? `<p class="announcement-body">${escapeHtml(a.body)}</p>` : ''}
+                    ${a.ends_at ? `<small class="announcement-ends">Ends ${escapeHtml(formatTimeUntil(a.ends_at))}</small>` : ''}
+                </div>
+                <button type="button" class="announcement-dismiss" data-dismiss-id="${a.id}" aria-label="Dismiss announcement">&times;</button>
+            </div>`).join('');
+
+        wrap.querySelectorAll('[data-dismiss-id]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const card = btn.closest('.announcement-card');
+                void dismissAnnouncement(btn.getAttribute('data-dismiss-id'), card);
+            });
+        });
+    } catch (err) {
+        console.warn('Announcements:', err?.message || err);
+    }
+}
+
+async function dismissAnnouncement(id, cardEl) {
+    if (!supabase || !currentUser?.id || !id) return;
+    try {
+        const { error } = await supabase
+            .from('announcement_dismissals')
+            .upsert(
+                { announcement_id: id, user_id: currentUser.id },
+                { onConflict: 'announcement_id,user_id' }
+            );
+        if (error) throw error;
+        cardEl?.remove();
+        if (!document.querySelector('#announcementBanner .announcement-card')) {
+            document.getElementById('announcementBanner').innerHTML = '';
+        }
+    } catch (err) {
+        console.warn('Dismiss announcement:', err?.message || err);
+    }
+}
+
+async function openAnnouncementsHistory() {
+    const modal = document.getElementById('announcementsHistoryModal');
+    const list = document.getElementById('announcementsHistoryList');
+    if (!modal || !list) return;
+    modal.classList.remove('hidden');
+
+    // Admin-only create/delete controls live inside this same modal
+    const adminSection = document.getElementById('announcementAdminSection');
+    if (adminSection) adminSection.classList.toggle('hidden', !currentUserIsAdmin);
+    setupAnnouncementAdminControls();
+
+    list.innerHTML = '<p style="text-align:center;color:#636e72;">Loading announcements...</p>';
+
+    try {
+        const [{ data: anns, error }, { data: dismissals }] = await Promise.all([
+            supabase
+                .from('announcements')
+                .select('id, title, body, starts_at, ends_at, is_active, created_at')
+                .order('created_at', { ascending: false })
+                .limit(50),
+            supabase
+                .from('announcement_dismissals')
+                .select('announcement_id')
+                .eq('user_id', currentUser.id)
+        ]);
+        if (error) throw error;
+
+        const dismissed = new Set((dismissals || []).map((d) => d.announcement_id));
+        const now = Date.now();
+
+        if (!anns || !anns.length) {
+            list.innerHTML = '<p style="text-align:center;color:#636e72;">No announcements yet.</p>';
+            return;
+        }
+
+        list.innerHTML = anns.map((a) => {
+            const start = a.starts_at ? new Date(a.starts_at).getTime() : 0;
+            const end = a.ends_at ? new Date(a.ends_at).getTime() : null;
+            let status = 'Active';
+            let cls = 'flag-status--resolved';
+            if (!a.is_active) { status = 'Removed'; cls = 'flag-status--dismissed'; }
+            else if (end !== null && end <= now) { status = 'Expired'; cls = 'flag-status--dismissed'; }
+            else if (start > now) { status = 'Scheduled'; cls = ''; }
+            const dismissedTag = dismissed.has(a.id) ? ' · dismissed by you' : '';
+            const windowTxt = a.ends_at
+                ? ` · ${escapeHtml(formatDateTime(a.starts_at))} → ${escapeHtml(formatDateTime(a.ends_at))}`
+                : ` · from ${escapeHtml(formatDateTime(a.starts_at))} · no end date`;
+            const deleteBtn = currentUserIsAdmin
+                ? `<button type="button" class="announcement-delete-btn" data-delete-announcement="${a.id}">Delete</button>`
+                : '';
+            return `
+                <div class="announcement-history-item">
+                    <div class="announcement-history-head">
+                        <strong>${escapeHtml(a.title)}</strong>
+                        <span class="flag-status ${cls}">${status}</span>
+                    </div>
+                    ${a.body ? `<p class="announcement-history-body">${escapeHtml(a.body)}</p>` : ''}
+                    <small class="announcement-history-meta">${windowTxt}${dismissedTag}</small>
+                    ${deleteBtn}
+                </div>`;
+        }).join('');
+
+        list.querySelectorAll('[data-delete-announcement]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                void deleteAnnouncement(btn.getAttribute('data-delete-announcement'));
+            });
+        });
+    } catch (err) {
+        console.error('Announcements history:', err);
+        list.innerHTML = '<p style="text-align:center;color:#e74c3c;">Failed to load announcements.</p>';
+    }
+}
+
+// ─── Announcement admin (home-feed management, admin accounts only) ─────────
+let announcementAdminControlsReady = false;
+
+function setupAnnouncementAdminControls() {
+    if (announcementAdminControlsReady || !currentUserIsAdmin) return;
+    announcementAdminControlsReady = true;
+
+    document.getElementById('toggleAnnouncementFormBtn')?.addEventListener('click', () => {
+        document.getElementById('announcementFormWrap')?.classList.toggle('hidden');
+    });
+
+    document.getElementById('publishAnnouncementBtn')?.addEventListener('click', publishAnnouncement);
+}
+
+async function publishAnnouncement() {
+    if (!supabase || !currentUser?.id) return;
+    const titleEl = document.getElementById('announcementTitle');
+    const bodyEl = document.getElementById('announcementBody');
+    const durationEl = document.getElementById('announcementDuration');
+    const btn = document.getElementById('publishAnnouncementBtn');
+    if (!titleEl || !bodyEl || !durationEl || !btn) return;
+
+    const title = titleEl.value.trim();
+    if (!title) {
+        alert('Please enter an announcement title.');
+        titleEl.focus();
+        return;
+    }
+
+    const hours = parseInt(durationEl.value, 10) || 0;
+    const startsAt = new Date();
+    const endsAt = hours > 0 ? new Date(startsAt.getTime() + hours * 3600 * 1000) : null;
+
+    btn.disabled = true;
+    btn.textContent = 'Publishing…';
+    try {
+        const { error } = await supabase
+            .from('announcements')
+            .insert({
+                title,
+                body: bodyEl.value.trim(),
+                starts_at: startsAt.toISOString(),
+                ends_at: endsAt ? endsAt.toISOString() : null,
+                is_active: true,
+                created_by: currentUser.id
+            });
+        if (error) throw error;
+
+        titleEl.value = '';
+        bodyEl.value = '';
+        document.getElementById('announcementFormWrap')?.classList.add('hidden');
+        await loadFeedAnnouncements();
+        openAnnouncementsHistory();
+    } catch (err) {
+        console.error('Publish announcement:', err);
+        alert('Failed to publish announcement: ' + (err?.message || 'unknown error'));
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Publish';
+    }
+}
+
+async function deleteAnnouncement(id) {
+    if (!supabase || !id) return;
+    if (!confirm('Delete this announcement? It will be removed from all feeds.')) return;
+    try {
+        const { error } = await supabase
+            .from('announcements')
+            .delete()
+            .eq('id', id);
+        if (error) throw error;
+        await loadFeedAnnouncements();
+        openAnnouncementsHistory();
+    } catch (err) {
+        console.error('Delete announcement:', err);
+        alert('Failed to delete announcement: ' + (err?.message || 'unknown error'));
     }
 }

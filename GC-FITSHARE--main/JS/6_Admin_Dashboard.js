@@ -410,6 +410,50 @@ async function liftAuthorFromModal() {
 
 // ─── Expert application: approve / reject modal ─────────────────────────────
 
+function renderExpertCredentialLinks(element, value) {
+    if (!element) return;
+
+    const text = String(value || 'Not provided');
+    const urlPattern = /https?:\/\/[^\s<>"']+/gi;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    let match;
+
+    while ((match = urlPattern.exec(text))) {
+        const rawMatch = match[0];
+        const url = rawMatch.replace(/[),.;!?]+$/g, '');
+        if (!url) continue;
+
+        let parsed;
+        try {
+            parsed = new URL(url);
+        } catch {
+            continue;
+        }
+
+        if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) continue;
+
+        const start = match.index;
+        const end = start + url.length;
+        fragment.append(document.createTextNode(text.slice(cursor, start)));
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = url;
+        fragment.append(link);
+
+        cursor = end;
+        // Keep punctuation outside the link as ordinary submitted text.
+        fragment.append(document.createTextNode(rawMatch.slice(url.length)));
+        cursor += rawMatch.length - url.length;
+    }
+
+    fragment.append(document.createTextNode(text.slice(cursor)));
+    element.replaceChildren(fragment);
+}
+
 function closeExpertReviewModal() {
     document.getElementById('expertReviewModal')?.classList.add('hidden');
     expertReviewAppId = null;
@@ -429,7 +473,7 @@ function openExpertReviewModal(appId) {
     const meta = `${escapeHtml(app.full_name || 'Applicant')} · ${escapeHtml(app.course || '—')} · Submitted: ${app.submitted_at ? formatDate(app.submitted_at) : '—'}`;
     document.getElementById('expertReviewMeta').textContent = meta;
     document.getElementById('expertReviewWhy').textContent = expertWhyText(app) || '—';
-    document.getElementById('expertReviewCredentials').textContent = String(app.credentials || 'Not provided');
+    renderExpertCredentialLinks(document.getElementById('expertReviewCredentials'), app.credentials);
     const st = String(app.status || 'pending').toLowerCase();
     const pending = st === 'pending';
     document.getElementById('expertReviewStatusLine').textContent = pending
@@ -1568,7 +1612,7 @@ async function openActiveExpertDetailModal(userId) {
         hasAppEl?.classList.remove('hidden');
         noAppEl?.classList.add('hidden');
         whyEl.textContent = expertWhyText(app) || '—';
-        credEl.textContent = String(app.credentials || 'Not provided');
+        renderExpertCredentialLinks(credEl, app.credentials);
     } else {
         hasAppEl?.classList.add('hidden');
         noAppEl?.classList.remove('hidden');

@@ -387,7 +387,8 @@ body.dark-mode {
 }
 
 .search-post-item,
-.search-user-item {
+.search-user-item,
+.search-hashtag-item {
     width: 100%;
     border: none;
     border-bottom: 1px solid var(--border-color);
@@ -409,10 +410,13 @@ body.dark-mode {
 
 .search-post-item:hover,
 .search-user-item:hover,
+.search-hashtag-item:hover,
 .search-post-item.is-active,
 .search-user-item.is-active,
+.search-hashtag-item.is-active,
 .search-post-item:focus-visible,
-.search-user-item:focus-visible {
+.search-user-item:focus-visible,
+.search-hashtag-item:focus-visible {
     background: rgba(29, 209, 161, 0.08);
     outline: none;
 }
@@ -457,6 +461,9 @@ body.dark-mode {
     font-size: 10px;
     white-space: nowrap;
 }
+
+.search-hashtag-name { flex: 1 1 auto; color: var(--primary-color); font-size: 13px; font-weight: 650; text-align: left; }
+.search-hashtag-count { flex: 0 0 auto; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 
 .search-user-avatar {
     width: 34px;
@@ -1008,6 +1015,7 @@ body.dark-mode {
     text-decoration: none;
     cursor: pointer;
     transition: var(--transition);
+    font-family: inherit;
 }
 
 .hashtag:hover {
@@ -1015,6 +1023,27 @@ body.dark-mode {
     background: linear-gradient(135deg, #1dd1a1 0%, #10ac84 100%);
     border-color: #10ac84;
     transform: translateY(-1px);
+}
+
+.hashtag-results-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    padding: 20px 22px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--card-bg);
+}
+.hashtag-results-heading h2 { margin: 2px 0 0; color: var(--text-primary); font-size: 20px; overflow-wrap: anywhere; }
+.hashtag-results-heading p { margin: 5px 0 0; color: var(--text-secondary); font-size: 13px; }
+.hashtag-results-eyebrow { color: var(--text-secondary); font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.hashtag-results-empty { padding: 24px; color: var(--text-secondary); text-align: center; }
+.full-post-hashtags { margin-top: 12px; }
+@media (max-width: 640px) {
+    .hashtag-results-heading { align-items: flex-start; flex-direction: column; padding: 16px; }
+    .hashtag-results-heading .hashtag-results-back { align-self: stretch; }
 }
 
 .post-footer {

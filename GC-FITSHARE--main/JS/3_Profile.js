@@ -875,19 +875,21 @@ async function loadUserPosts() {
     await refreshProfileExpertQuota();
 
     try {
-        let { data: posts, error } = await supabase
+        let postsQuery = supabase
             .from('posts')
             .select('id, title, body, image_url, created_at, user_id, category, hashtags, expert_endorsed_at, expert_endorsed_by, is_expert_approved, status, repost_of, repost_caption, visibility')
             .eq('user_id', viewedUserId)
-            .order('created_at', { ascending: false });
+        if (!isOwnProfile) postsQuery = postsQuery.eq('status', 'published');
+        let { data: posts, error } = await postsQuery.order('created_at', { ascending: false });
 
         if (error && /repost_of|repost_caption|visibility|column/i.test(String(error.message || ''))) {
             // SQL/029 not applied yet — retry without repost columns
-            ({ data: posts, error } = await supabase
+            let fallbackQuery = supabase
                 .from('posts')
                 .select('id, title, body, image_url, created_at, user_id, category, hashtags, expert_endorsed_at, expert_endorsed_by, is_expert_approved, status')
-                .eq('user_id', viewedUserId)
-                .order('created_at', { ascending: false }));
+                .eq('user_id', viewedUserId);
+            if (!isOwnProfile) fallbackQuery = fallbackQuery.eq('status', 'published');
+            ({ data: posts, error } = await fallbackQuery.order('created_at', { ascending: false }));
         }
 
         if (error) throw error;

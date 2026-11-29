@@ -40,6 +40,10 @@ let hashtagResultsRequestToken = 0;
 let activeHashtagTag = null;
 let hashtagResultPosts = [];
 let repostSubmissionInFlight = false;
+let repostSubmissionRequestId = null;
+let repostSubmissionFingerprint = null;
+let postSubmissionRequestId = null;
+let postSubmissionFingerprint = null;
 let currentUserIsExpert = false;
 // This page has its own notification toast system — tell 0_Footer.js's
 // global notifier to stay out so toasts don't double up.
@@ -54,6 +58,37 @@ function getWellnessSkipKey() {
     return currentUser?.id
         ? `gcfitshare_wellness_shown_${currentUser.id}`
         : 'gcfitshare_wellness_shown_guest';
+}
+
+function createPostSubmissionRequestId() {
+    const bytes = new Uint8Array(16);
+    if (globalThis.crypto?.getRandomValues) {
+        globalThis.crypto.getRandomValues(bytes);
+    } else {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function getPostSubmissionRequestId(kind, fingerprint) {
+    const storageKey = `gcfs_${kind}_submission_${currentUser?.id || 'user'}`;
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+        if (saved?.fingerprint === fingerprint && uuidPattern.test(saved.requestId || '')) return saved.requestId;
+    } catch (_) { /* use a fresh request id if session storage is unavailable */ }
+
+    const requestId = createPostSubmissionRequestId();
+    try { sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint, requestId })); } catch (_) { /* idempotency lasts for this page session */ }
+    return requestId;
+}
+
+function clearPostSubmissionRequestId(kind) {
+    const storageKey = `gcfs_${kind}_submission_${currentUser?.id || 'user'}`;
+    try { sessionStorage.removeItem(storageKey); } catch (_) { /* storage is optional */ }
 }
 
 async function hydrateExpertEndorseState() {
@@ -805,14 +840,16 @@ async function loadPosts() {
             error &&
             (/is_expert_approved|column|status/i.test(String(error.message || '')))
         ) {
-            // Fallback: remove problematic columns and status filter
+            // Fallback: remove only the optional expert column. Keep the
+            // publication filter so pending content never leaks into feeds.
             ({ data: posts, error } = await supabase
                 .from('posts')
                 .select(POST_FEED_COLUMN_LIST_NO_APPROVED_FLAG.join(', '))
+                .eq('status', 'published')
                 .order('created_at', { ascending: false })
                 .limit(50));
             console.warn(
-                'posts.status or is_expert_approved missing — running fallback query without status filter.'
+                'Post feed used the compatibility query while retaining published-only visibility.'
             );
         }
 
@@ -2342,6 +2379,8 @@ let repostSourcePost = null;
 
 function openRepostModal(post) {
     repostSourcePost = post;
+    repostSubmissionRequestId = null;
+    repostSubmissionFingerprint = null;
     const captionEl = document.getElementById('repostCaption');
     if (captionEl) captionEl.value = '';
     const pub = document.querySelector('input[name="repostVisibility"][value="public"]');
@@ -2352,6 +2391,9 @@ function openRepostModal(post) {
 function closeRepostModal() {
     document.getElementById('repostModal')?.classList.add('hidden');
     repostSourcePost = null;
+    repostSubmissionRequestId = null;
+    repostSubmissionFingerprint = null;
+    clearPostSubmissionRequestId('repost');
 }
 
 async function submitRepost() {
@@ -2359,6 +2401,13 @@ async function submitRepost() {
     const btn = document.getElementById('submitRepostBtn');
     if (!src?.id) { CustomAlert.show('Error', 'No post selected to repost.'); return; }
     if (repostSubmissionInFlight || btn?.disabled) return;
+    const caption = document.getElementById('repostCaption')?.value?.trim() || '';
+    const visibility = document.querySelector('input[name="repostVisibility"]:checked')?.value || 'public';
+    const fingerprint = JSON.stringify([src.id, caption, visibility]);
+    if (fingerprint !== repostSubmissionFingerprint || !repostSubmissionRequestId) {
+        repostSubmissionFingerprint = fingerprint;
+        repostSubmissionRequestId = getPostSubmissionRequestId('repost', fingerprint);
+    }
     repostSubmissionInFlight = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Reposting…'; }
 
@@ -2376,32 +2425,46 @@ async function submitRepost() {
             original = data;
         }
 
-        const caption = document.getElementById('repostCaption')?.value?.trim() || null;
-        const visibility = document.querySelector('input[name="repostVisibility"]:checked')?.value || 'public';
+        const { data: result, error } = await supabase.functions.invoke('moderate-content', {
+            body: {
+                contentType: 'repost_submission',
+                requestId: repostSubmissionRequestId,
+                sourcePostId: original.id,
+                caption,
+                visibility
+            }
+        });
+        if (error) {
+            let message = error.message || 'The repost could not be submitted.';
+            try {
+                const response = error.context;
+                const payload = response instanceof Response ? await response.clone().json() : null;
+                if (payload?.error) message = payload.error;
+            } catch (_) { /* use the function client's safe error message */ }
+            throw new Error(message);
+        }
+        if (!result || !['published', 'pending'].includes(result.status) || !result.postId) {
+            throw new Error('The moderation service returned an invalid result. Please retry.');
+        }
 
-        // Reposts bypass AI review — published immediately.
-        const { error } = await supabase.from('posts').insert([{
-            user_id: currentUser.id,
-            title: original.title || 'Repost',
-            body: original.body || null,
-            image_url: original.image_url || null,
-            hashtags: original.hashtags || null,
-            category: original.category || null,
-            status: 'published',
-            repost_of: original.id,
-            repost_caption: caption,
-            visibility
-        }]);
-        if (error) throw error;
-
-        await notifyOriginalPostOwnerOfRepost(original);
-
-        CustomAlert.show('Reposted!', 'The post is now on your feed.');
+        if (result.status === 'published') {
+            await notifyOriginalPostOwnerOfRepost(original);
+            CustomAlert.show('Reposted!', 'The post is now on your feed.');
+        } else {
+            if (typeof notifyAllAdmins === 'function') {
+                void notifyAllAdmins({
+                    type: 'admin_new_post',
+                    title: 'Repost awaiting review',
+                    message: `${currentUser?.user_metadata?.username || 'A user'} submitted a repost for review.`
+                });
+            }
+            CustomAlert.show('Repost Submitted for Review', result.reason || 'The AI review requested an administrator check.');
+        }
         closeRepostModal();
         if (typeof loadPosts === 'function') await loadPosts();
     } catch (err) {
         console.error('Repost error:', err);
-        CustomAlert.show('Error', 'Could not repost this post.');
+        CustomAlert.show('Repost not published', err.message || 'Moderation is unavailable. Please retry.');
     } finally {
         repostSubmissionInFlight = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Repost'; }
@@ -2795,7 +2858,7 @@ document.addEventListener('click', () => {
     document.querySelectorAll('.menu-dropdown.active').forEach(m => m.classList.remove('active'));
 });
 
-// ─── Create Post (Updated with Moderation) ──────────────────────────────────
+// ─── Create Post (server-side AI moderation and publication) ─────────────────
 async function createPost() {
     const title  = document.getElementById('postTitle').value.trim();
     const body   = document.getElementById('postContent').value.trim();
@@ -2819,70 +2882,27 @@ async function createPost() {
     }
 
     const submitBtn = document.getElementById('submitPostBtn');
+    if (!submitBtn || submitBtn.disabled) return;
+
+    const imageFingerprint = selectedImageFile
+        ? `${selectedImageFile.name}:${selectedImageFile.size}:${selectedImageFile.lastModified}`
+        : '';
+    const fingerprint = JSON.stringify([title, body, hashtags, selectedCategory, imageFingerprint]);
+    if (fingerprint !== postSubmissionFingerprint || !postSubmissionRequestId) {
+        postSubmissionFingerprint = fingerprint;
+        postSubmissionRequestId = getPostSubmissionRequestId('post', fingerprint);
+    }
+
     submitBtn.disabled    = true;
-    
-    // --- START MODERATION BLOCK ---
-    // Admins and verified experts are trusted publishers — they autopost
-    // without AI scanning, which also keeps moderation API usage low.
-    const bypassApproval = !!(currentUserIsAdmin || currentUserIsExpert);
-    let moderationResult = null;
-    if (bypassApproval) {
-        moderationResult = { approved: true, source: 'trusted-publisher' };
-    } else {
-    submitBtn.textContent = 'Scanning content...';
-    try {
-        moderationResult = await analyzeContentWithGemini(title, body, hashtags);
-
-        if (!moderationResult.approved) {
-            submitBtn.disabled    = false;
-            submitBtn.textContent = 'Post';
-            const flags = Array.isArray(moderationResult.flags) ? moderationResult.flags : [];
-            const src = moderationResult.source || '';
-            const scannerDown =
-                flags.includes('ai_unavailable') ||
-                flags.includes('moderation_request_error') ||
-                src === 'edge-function-fallback' ||
-                src === 'fallback' ||
-                src === 'edge-function-error';
-
-            if (scannerDown) {
-                const debugNote = moderationResult.debug ? `\n\nDebug: ${moderationResult.debug}` : '';
-                CustomAlert.show(
-                    'Moderation temporarily unavailable',
-                    `We could not reach the content scanner, so your post was not published. Please try again in a few minutes.${debugNote}`
-                );
-            } else {
-                try {
-                    await supabase.from('ai_moderation_attempts').insert({
-                        user_id: currentUser.id,
-                        title_preview: title.slice(0, 300),
-                        reason: (moderationResult.reason || '').slice(0, 2000)
-                    });
-                } catch (logErr) {
-                    console.warn('ai_moderation_attempts insert skipped:', logErr?.message || logErr);
-                }
-                CustomAlert.show('Post blocked by AI moderation.', `Reason: ${moderationResult.reason || 'Content violates community guidelines.'}`);
-            }
-            return;
-        }
-    } catch (modError) {
-        console.error("Moderation Error:", modError);
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Post';
-        CustomAlert.show('Moderation unavailable', 'AI moderation is currently unavailable. Please try again in a moment.');
-        return;
-    }
-    }
-    // --- END MODERATION BLOCK ---
-
-    submitBtn.textContent = 'Publishing...';
+    submitBtn.textContent = 'Preparing post...';
 
     try {
-        await ensureUserExists(currentUser);
+        const userExists = await ensureUserExists(currentUser);
+        if (!userExists) throw new Error('Could not verify your account. Refresh the page and try again.');
 
         let imageUrl = null;
         if (selectedImageFile) {
-            const fileName = `${currentUser.id}/${Date.now()}_${selectedImageFile.name}`;
+            const fileName = `${currentUser.id}/${postSubmissionRequestId}_${selectedImageFile.name}`;
             const { error: uploadError } = await supabase.storage
                 .from('post-images')
                 .upload(fileName, selectedImageFile, { upsert: true });
@@ -2891,37 +2911,48 @@ async function createPost() {
             imageUrl = publicData.publicUrl;
         }
 
-        // Admins and experts bypass post approval; everyone else goes pending
-        const bypassApproval = !!(currentUserIsAdmin || currentUserIsExpert);
-        const { data: newPost, error } = await supabase.from('posts').insert([{
-            user_id:  currentUser.id,
-            title:    title,
-            body:     body || null,
-            image_url: imageUrl,
-            hashtags: hashtags.join(' ') || null,
-            category: selectedCategory || null,
-            status:   bypassApproval ? 'published' : 'pending'
-        }]).select().single();
-
-        if (error) throw error;
+        submitBtn.textContent = 'AI review in progress...';
+        const { data: result, error } = await supabase.functions.invoke('moderate-content', {
+            body: {
+                contentType: 'post_submission',
+                requestId: postSubmissionRequestId,
+                title,
+                body,
+                hashtags,
+                category: selectedCategory,
+                imageUrl
+            }
+        });
+        if (error) {
+            let message = error.message || 'Post moderation could not be completed.';
+            try {
+                const response = error.context;
+                const payload = response instanceof Response ? await response.clone().json() : null;
+                if (payload?.error) message = payload.error;
+            } catch (_) { /* use the function client's safe error message */ }
+            throw new Error(message);
+        }
+        if (!result || !['published', 'pending'].includes(result.status) || !result.postId) {
+            throw new Error('The moderation service returned an invalid result. Your post was not published; please retry.');
+        }
 
         // Alert admins (toast + sound via the notification system) about the new post
-        if (typeof notifyAllAdmins === 'function' && newPost?.id) {
+        if (typeof notifyAllAdmins === 'function' && result.postId && result.status === 'pending') {
             const authorName = currentUser?.user_metadata?.full_name
                 || currentUser?.user_metadata?.username
                 || currentUser?.email
                 || 'A user';
             void notifyAllAdmins({
                 type: 'admin_new_post',
-                title: 'New post published',
-                message: `${authorName} published "${(title || '').slice(0, 80)}" in ${selectedCategory || 'General'}.`
+                title: 'New post awaiting review',
+                message: `${authorName} submitted "${(title || '').slice(0, 80)}" in ${selectedCategory || 'General'} for review.`
             });
         }
 
-        if (bypassApproval) {
+        if (result.status === 'published') {
             CustomAlert.show('Post Created!', 'Your post has been created successfully and is now visible in the feed.');
         } else {
-            CustomAlert.show('Post Submitted!', 'Your post was submitted and will appear in the feed once an admin approves it.');
+            CustomAlert.show('Post Submitted for Review', result.reason || 'The AI review requested an administrator check. Your post will appear after it is approved.');
         }
         document.getElementById('createPostModal').classList.add('hidden');
         resetPostForm();
@@ -2929,7 +2960,7 @@ async function createPost() {
         await loadPosts();
     } catch (err) {
         console.error('Post error:', err);
-        CustomAlert.show('Failed to publish post.', err.message || 'Unknown error');
+        CustomAlert.show('Post not published', err.message || 'Moderation is unavailable. Please retry.');
     } finally {
         submitBtn.disabled    = false;
         submitBtn.textContent = 'Post';
@@ -3158,6 +3189,9 @@ function resetPostForm() {
     const hl = document.getElementById('hashtagList');
     if (hl) hl.innerHTML = '';
     hashtags = [];
+    postSubmissionRequestId = null;
+    postSubmissionFingerprint = null;
+    clearPostSubmissionRequestId('post');
     removeSelectedImage();
     const tc = document.getElementById('titleCount');
     const cc = document.getElementById('contentCount');

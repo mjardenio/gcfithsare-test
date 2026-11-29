@@ -1,11 +1,9 @@
 /**
  * GC FITSHARE — Content moderation client
  *
- * Primary path: direct Gemini API call using AI_CONFIG.gemini.key
- * (the key already ships client-side in 0_AI_Config.js).
- * Fallback path: Supabase Edge Function `moderate-content`.
+ * All AI calls run through the Supabase Edge Function `moderate-content`.
  *
- * DEPENDS ON: AI_CONFIG from 0_AI_Config.js, getSupabaseClient() from 0_Utilities.js
+ * DEPENDS ON: getSupabaseClient() from 0_Utilities.js
  */
 
 const EDGE_MOD_TIMEOUT_MS = 45000;

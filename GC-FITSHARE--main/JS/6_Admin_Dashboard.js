@@ -1955,6 +1955,13 @@ function renderPendingPostsList(posts) {
         const category = post.category || 'general';
         const imageHtml = post.image_url ? `<img src="${post.image_url}" alt="Post image" class="post-image-preview">` : '';
         const excerpt = post.body ? post.body.substring(0, 150) + (post.body.length > 150 ? '...' : '') : '';
+        const aiFlags = Array.isArray(post.ai_moderation_flags)
+            ? post.ai_moderation_flags.filter((flag) => typeof flag === 'string' && flag.trim())
+            : [];
+        const aiReason = typeof post.ai_moderation_reason === 'string' ? post.ai_moderation_reason.trim() : '';
+        const aiReviewHtml = aiReason || aiFlags.length
+            ? `<div class="pending-post-ai-note"><strong>AI review</strong>${aiReason ? `<span>${escapeHtml(aiReason)}</span>` : ''}${aiFlags.length ? `<small>Flags: ${escapeHtml(aiFlags.join(', '))}</small>` : ''}</div>`
+            : '';
 
         return `
             <article class="pending-post-card" data-post-id="${post.id}">
@@ -1973,6 +1980,7 @@ function renderPendingPostsList(posts) {
                 ${imageHtml}
                 ${excerpt ? `<p class="post-excerpt">${escapeHtml(excerpt)}</p>` : ''}
                 ${post.hashtags ? `<div class="post-hashtags">${escapeHtml(post.hashtags)}</div>` : ''}
+                ${aiReviewHtml}
                 <div class="post-actions">
                     <button type="button" class="btn-approve" data-post-id="${post.id}">Approve</button>
                     <button type="button" class="btn-reject" data-post-id="${post.id}">Reject</button>
@@ -1994,10 +2002,17 @@ async function approvePost(postId) {
     try {
         const { error } = await supabase
             .from('posts')
-            .update({ status: 'published', updated_at: new Date().toISOString() })
+            .update({
+                status: 'published',
+                ai_moderation_reason: null,
+                ai_moderation_flags: [],
+                updated_at: new Date().toISOString()
+            })
             .eq('id', postId);
 
         if (error) throw error;
+
+        await notifyApprovedRepostOwner(postId);
 
         recordActivityAction('Post approved');
         showAppAlert('Post Approved', 'The post has been approved and is now visible to users.', 'success');
@@ -2005,6 +2020,52 @@ async function approvePost(postId) {
     } catch (err) {
         console.error('Error approving post:', err);
         showAppAlert('Error', 'Failed to approve post. Please try again.', 'error');
+    }
+}
+
+async function notifyApprovedRepostOwner(postId) {
+    try {
+        const { data: repost } = await supabase
+            .from('posts')
+            .select('user_id, repost_of')
+            .eq('id', postId)
+            .maybeSingle();
+        if (!repost?.repost_of || !repost.user_id) return;
+
+        let rootPost = repost;
+        const seen = new Set();
+        for (let depth = 0; rootPost?.repost_of && depth < 10; depth += 1) {
+            if (seen.has(rootPost.repost_of)) return;
+            seen.add(rootPost.repost_of);
+            const { data, error } = await supabase
+                .from('posts')
+                .select('id, user_id, repost_of')
+                .eq('id', rootPost.repost_of)
+                .maybeSingle();
+            if (error) throw error;
+            if (!data) return;
+            rootPost = data;
+        }
+        if (!rootPost?.id || !rootPost.user_id || rootPost.user_id === repost.user_id) return;
+
+        const { data: actor } = await supabase
+            .from('users')
+            .select('username, full_name')
+            .eq('id', repost.user_id)
+            .maybeSingle();
+        const actorLabel = String(actor?.username || actor?.full_name || 'A user').replace(/^@+/, '');
+        const { error } = await supabase.from('notifications').insert({
+            user_id: rootPost.user_id,
+            actor_id: repost.user_id,
+            type: 'post_repost',
+            title: 'Your post was reposted',
+            message: `@${actorLabel} reposted your post.`,
+            is_read: false,
+            post_id: rootPost.id
+        });
+        if (error && error.code !== '23505') throw error;
+    } catch (error) {
+        console.warn('Approved repost notification skipped:', error?.message || error);
     }
 }
 

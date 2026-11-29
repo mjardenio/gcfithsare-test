@@ -192,15 +192,22 @@ async function loadUserData() {
     try {
         const { data, error } = await supabase
             .from('users')
-            .select('full_name, course, age')
+            .select('username, full_name, course, age, birthday')
             .eq('id', currentUser.id)
             .single();
 
         if (data) {
-            // Pre-fill fields if data exists
-            document.getElementById('fullName').value = data.full_name || '';
-            document.getElementById('course').value = data.course || '';
-            if (data.age) document.getElementById('age').value = data.age;
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null && v !== '') el.value = v; };
+            setVal('username', data.username ? `@${data.username}` : '');
+            setVal('fullName', data.full_name);
+            setVal('age', data.age);
+            setVal('birthday', data.birthday ? String(data.birthday).slice(0, 10) : '');
+
+            // College → Course cascade, pre-selected from the profile's stored course
+            const collegeSel = document.getElementById('appCollege');
+            const courseSel = document.getElementById('appCourse');
+            populateCollegeSelectOptions(collegeSel);
+            applyStoredCourseToSelectsElements(collegeSel, courseSel, data.course);
         }
     } catch (err) {
         console.error('Error loading user data:', err);
@@ -281,6 +288,45 @@ function setupFormEventListeners() {
     credentials?.addEventListener('input', () => updateCharCounter('credentials', 'credentialsCount'));
     updateCharCounter('whyApply', 'whyApplyCount');
     updateCharCounter('credentials', 'credentialsCount');
+
+    // College → Course cascade
+    document.getElementById('appCollege')?.addEventListener('change', (e) => {
+        populateCourseSelectOptions(document.getElementById('appCourse'), e.target.value, '');
+    });
+
+    // Expert Terms of Agreement: checkbox stays disabled until the box is
+    // scrolled to the bottom; submit stays disabled until the box is checked.
+    setupToaScrollGate();
+}
+
+function setupToaScrollGate() {
+    const box = document.getElementById('toaScrollBox');
+    const agree = document.getElementById('toaAgree');
+    const submitBtn = document.getElementById('submitBtn');
+    const hint = document.getElementById('toaHint');
+    if (!box || !agree) return;
+
+    const enableAgree = () => {
+        if (agree.disabled) {
+            agree.disabled = false;
+            if (hint) hint.textContent = 'Please read and check the agreement to continue.';
+        }
+    };
+    box.addEventListener('scroll', () => {
+        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 8) enableAgree();
+    }, { passive: true });
+    // Keyboard / programmatic scroll fallback
+    box.addEventListener('keydown', (e) => {
+        if (['PageDown', 'End', 'ArrowDown', ' '].includes(e.key)) {
+            setTimeout(() => {
+                if (box.scrollTop + box.clientHeight >= box.scrollHeight - 8) enableAgree();
+            }, 50);
+        }
+    });
+
+    agree.addEventListener('change', () => {
+        if (submitBtn) submitBtn.disabled = !agree.checked;
+    });
 }
 
 function updateCharCounter(inputId, counterId) {
@@ -336,13 +382,25 @@ async function handleFormSubmit(e) {
     try {
         const fullName = document.getElementById('fullName').value.trim();
         const age = parseInt(document.getElementById('age').value);
-        const course = document.getElementById('course').value.trim();
+        const course = document.getElementById('appCourse').value.trim();
+        const gender = document.getElementById('gender')?.value || '';
+        const birthday = document.getElementById('birthday')?.value || '';
+        const contactNumber = document.getElementById('contactNumber')?.value.trim() || '';
+        const yearsExperience = document.getElementById('yearsExperience')?.value;
+        const fieldOfExpertise = document.getElementById('fieldOfExpertise')?.value || '';
         const whyApply = document.getElementById('whyApply').value.trim();
         const credentials = document.getElementById('credentials').value.trim();
         const gdriveLink = document.getElementById('gdriveLink').value.trim();
 
+        if (!document.getElementById('toaAgree')?.checked) {
+            showAppAlert('Agreement Required', 'Please read the Expert Terms of Agreement and check the box to continue.', 'error');
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalText;
+            return;
+        }
+
         // Basic validation
-        if (!fullName || !age || !course || !whyApply || !credentials) {
+        if (!fullName || !age || !course || !whyApply || !credentials || !fieldOfExpertise) {
             showAppAlert('Missing Required Fields', 'Please fill in all required fields (*).', 'error');
             highlightInvalidFields();
             submitBtn.disabled = false;
@@ -380,9 +438,14 @@ async function handleFormSubmit(e) {
             certFileUrl = urlData.publicUrl;
         }
 
-        // Matches public.expert_applications: user_id, full_name, course, field_of_expertise,
-        // credentials, status, submitted_at (no why_apply / certification_url / gdrive_link columns)
-        let credentialsBlock = `Age: ${age}\n\n${credentials}`;
+        // Credentials blob keeps every detail visible to admins even if the
+        // optional columns below are not migrated yet.
+        let credentialsBlock = `Age: ${age}`;
+        if (birthday) credentialsBlock += `\nBirthday: ${birthday}`;
+        if (gender) credentialsBlock += `\nGender: ${gender}`;
+        if (contactNumber) credentialsBlock += `\nContact: ${contactNumber}`;
+        if (yearsExperience !== '' && yearsExperience != null) credentialsBlock += `\nYears of experience: ${yearsExperience}`;
+        credentialsBlock += `\nField of expertise: ${fieldOfExpertise}\n\n${credentials}`;
         if (gdriveLink) {
             credentialsBlock += `\n\nGoogle Drive / evidence link: ${gdriveLink}`;
         }
@@ -390,15 +453,32 @@ async function handleFormSubmit(e) {
             credentialsBlock += `\n\n[Certification file uploaded: ${certFileUrl}]`;
         }
 
-        const { error } = await supabase.from('expert_applications').insert([{
+        const baseRow = {
             user_id: currentUser.id,
             full_name: fullName,
             course: course,
-            field_of_expertise: whyApply,
+            field_of_expertise: fieldOfExpertise,
             credentials: credentialsBlock,
             status: 'pending',
             submitted_at: new Date().toISOString()
-        }]);
+        };
+        // Extra columns from SQL/031_expert_application_fields.sql (optional).
+        const extendedRow = {
+            ...baseRow,
+            why_apply: whyApply,
+            gender: gender || null,
+            birthday: birthday || null,
+            contact_number: contactNumber || null,
+            years_of_experience: (yearsExperience === '' || yearsExperience == null) ? null : parseInt(yearsExperience),
+            expertise_details: fieldOfExpertise === 'Other' ? credentials.slice(0, 500) : null
+        };
+
+        let { error } = await supabase.from('expert_applications').insert([extendedRow]);
+        if (error && /column|schema cache/i.test(String(error.message || ''))) {
+            // SQL/031 not run yet — fall back to the legacy column set.
+            console.warn('Extended expert columns missing, retrying minimal insert:', error.message);
+            ({ error } = await supabase.from('expert_applications').insert([baseRow]));
+        }
 
         if (error) throw error;
 
@@ -441,7 +521,7 @@ async function handleFormSubmit(e) {
 }
 
 function highlightInvalidFields() {
-    const requiredFields = ['fullName', 'age', 'course', 'whyApply', 'credentials'];
+    const requiredFields = ['fullName', 'age', 'appCourse', 'whyApply', 'credentials', 'fieldOfExpertise'];
     requiredFields.forEach((id) => {
         const field = document.getElementById(id);
         if (!field) return;

@@ -2,7 +2,7 @@
  * ═══════════════════════════════════════════════════════════════════════════
  * 5_Info_Support.js — HELP, ABOUT, POLICIES, CONTACT CONTENT
  * ═══════════════════════════════════════════════════════════════════════════  
- *
+ * 
  * PURPOSE
  *   Injects section HTML into #contentArea; highlights active card; sidebar
  *   toggle. Help content loads even when auth is temporarily unavailable.

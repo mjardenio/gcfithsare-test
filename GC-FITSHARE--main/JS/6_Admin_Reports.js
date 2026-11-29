@@ -73,6 +73,18 @@ async function collectToolReport(tool) {
         return table(['Account','Reported by','Reason','Details','Status','Reported'],latest(rows,'created_at').map(r =>
             [identify(people,r.reported_user_id),identify(people,r.reporter_id),r.reason,r.details,r.status,r.created_at]));
     }
+    if (tool === 'counselling-analytics') {
+        const range = (typeof gcfsCounsellingAnalyticsRange !== 'undefined' && gcfsCounsellingAnalyticsRange)
+            ? gcfsCounsellingAnalyticsRange
+            : counsellingAnalyticsDefaultRange();
+        const data = await collectCounsellingAnalytics(range.start, range.end);
+        return {
+            title: 'Counselling bookings by course',
+            updated: range.end + ' (from ' + range.start + ')',
+            headers: COUNSELLING_ANALYTICS_HEADERS,
+            rows: counsellingAnalyticsRows(data)
+        };
+    }
     if (tool === 'ai-blocks') {
         const [rows,people] = await Promise.all([analyticsRows('ai_moderation_attempts','id,user_id,title_preview,reason,created_at'),directory()]);
         return table(['Post preview','User','Block reason','Recorded'],latest(rows,'created_at').map(r =>

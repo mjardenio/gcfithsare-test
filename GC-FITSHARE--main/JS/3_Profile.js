@@ -2,10 +2,10 @@
  * ═══════════════════════════════════════════════════════════════════════════
  * 3_Profile.js — USER PROFILE (own or others via ?user=uuid)
  * ═══════════════════════════════════════════════════════════════════════════ 
- * 
+ *  
  * PURPOSE
  *   Profile data, edit modal, avatar upload, posts tab, bookmarks, follows,  
- *   expert endorsements on cards, comments on profile posts.
+ *   expert endorsements on cards, comments on profile posts. 
  *
  * DEPENDS ON
  *   0_Utilities.js, 0_Footer.js (showAppAlert), 0_Alerts.js.
@@ -93,22 +93,6 @@ function mergeLoadedPostUser(post, postUser) {
     }
 }
 
-function resolveProfileAvatarUrl(avatarUrl) {
-    const raw = avatarUrl ? String(avatarUrl).trim() : '';
-    if (!raw) return '';
-    if (/^https?:\/\//i.test(raw)) return raw;
-
-    const storagePrefix = /^\/?storage\/v1\/object\/public\/profile-pictures\//i;
-    if (storagePrefix.test(raw)) {
-        return `${SUPABASE_URL}/storage/v1/object/public/profile-pictures/${encodeURI(raw.replace(storagePrefix, ''))}`;
-    }
-
-    const path = raw.replace(/^profile-pictures\//i, '');
-    if (!path.startsWith('profiles/')) return '';
-    const { data } = supabase?.storage?.from('profile-pictures').getPublicUrl(path) || {};
-    return data?.publicUrl || '';
-}
-
 /** Category preferences: canonical column is content_interests; older rows may still have interested_categories. */
 function wellnessInterestList(wp) {
     if (!wp) return [];
@@ -133,7 +117,7 @@ const CATEGORY_META = {
     nutrition:       { label: 'Nutrition',       color: '#FF6B6B' },
     fitness:         { label: 'Fitness',         color: '#4ECDC4' },
     mental_wellness: { label: 'Mental Wellness', color: '#95E1D3' },
-    productivity:    { label: 'Productivity',    color: '#FFE66D' }
+    productivity:    { label: 'Productivity',    color: '#CA8A04' }
 };
 
 const GOAL_LABELS = {
@@ -392,13 +376,22 @@ async function loadUserProfile() {
 async function loadWellnessProfile() {
     userWellnessProfile = null;
     try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
             .from('wellness_profiles')
             .select(
-                'user_id, fitness_goals, content_interests, bio, activity_level, health_preferences, personality_snapshot, experience_story, interested_categories'
+                'user_id, fitness_goals, content_interests, bio, activity_level, health_preferences, personality_snapshot, experience_story, interested_categories, interests_text'
             )
             .eq('user_id', viewedUserId)
             .maybeSingle();
+        if (error && /interests_text|column/i.test(String(error.message || ''))) {
+            ({ data, error } = await supabase
+                .from('wellness_profiles')
+                .select(
+                    'user_id, fitness_goals, content_interests, bio, activity_level, health_preferences, personality_snapshot, experience_story, interested_categories'
+                )
+                .eq('user_id', viewedUserId)
+                .maybeSingle());
+        }
         if (error) throw error;
         userWellnessProfile = data || null;
     } catch (err) {
@@ -420,31 +413,21 @@ function renderWellnessSummary() {
     const goals = Array.isArray(userWellnessProfile?.fitness_goals) ? userWellnessProfile.fitness_goals : [];
     const bio = (userWellnessProfile?.bio || '').trim();
 
-    const snap = parseWellnessPersonalitySnapshot(userWellnessProfile?.personality_snapshot);
-    const quizAnswered = ['motivation', 'training_vibe', 'social_energy', 'learning_style'].filter((k) => snap[k]).length;
-    const hasPrivateNotes = !!(userWellnessProfile?.experience_story || '').trim();
-
     if (!interests.length && !goals.length && !bio) {
         el.innerHTML = isOwnProfile
-            ? `<p class="profile-details-hint">Your wellness interests and goals appear here for others when you mark them public. Open <strong>Edit Profile</strong> to choose categories and goals. Use <strong>Lifestyle &amp; For You</strong> (or the same section inside edit) for the lifestyle quiz and optional private notes that shape your <strong>For You</strong> feed.</p>
-                ${quizAnswered || hasPrivateNotes ? `<p class="profile-details-hint" style="margin-top:8px;">Feed personalization: lifestyle quiz ${quizAnswered}/4${hasPrivateNotes ? ', private notes saved' : ''}.</p>` : ''}`
+            ? `<p class="profile-details-hint">Your wellness interests and goals appear here for others when you mark them public. Open <strong>Edit Profile</strong> to choose categories and goals. Use <strong>Lifestyle &amp; For You</strong> (or the same section inside edit) for the lifestyle quiz and optional private notes that shape your <strong>For You</strong> feed.</p>`
             : '';
         return;
     }
 
     const interestBadges = interests.map((id) => getCategoryBadge(id)).join('');
     const goalsText = goals.map((g) => GOAL_LABELS[g] || g).join(', ');
-    const feedHint =
-        isOwnProfile && (quizAnswered > 0 || hasPrivateNotes)
-            ? `<div class="wellness-feed-hint">For You ranking: lifestyle quiz ${quizAnswered}/4${hasPrivateNotes ? ' · private notes enabled' : ''}.</div>`
-            : '';
 
     el.innerHTML = `
         <div class="wellness-summary-title">Wellness Preferences</div>
         ${interestBadges ? `<div class="post-category">${interestBadges}</div>` : ''}
         ${goalsText ? `<div class="wellness-summary-goals"><strong>Goals:</strong> ${escapeHtml(goalsText)}</div>` : ''}
         ${bio ? `<div class="wellness-summary-bio">${escapeHtml(bio)}</div>` : ''}
-        ${feedHint}
     `;
 }
 
@@ -635,6 +618,10 @@ function setProfilePictureFromUser() {
     const ini = nameSrc.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'GC';
     picInitials.textContent = ini;
     const url = resolveProfileAvatarUrl(userProfile.avatar_url);
+    picImg.onerror = () => {
+        picImg.classList.add('hidden');
+        picInitials.classList.remove('hidden');
+    };
     if (url) {
         picImg.src = url;
         picImg.classList.remove('hidden');
@@ -888,13 +875,49 @@ async function loadUserPosts() {
     await refreshProfileExpertQuota();
 
     try {
-        const { data: posts, error } = await supabase
+        let { data: posts, error } = await supabase
             .from('posts')
-            .select('id, title, body, image_url, created_at, user_id, category, hashtags, expert_endorsed_at, expert_endorsed_by, is_expert_approved, status')
+            .select('id, title, body, image_url, created_at, user_id, category, hashtags, expert_endorsed_at, expert_endorsed_by, is_expert_approved, status, repost_of, repost_caption, visibility')
             .eq('user_id', viewedUserId)
             .order('created_at', { ascending: false });
 
+        if (error && /repost_of|repost_caption|visibility|column/i.test(String(error.message || ''))) {
+            // SQL/029 not applied yet — retry without repost columns
+            ({ data: posts, error } = await supabase
+                .from('posts')
+                .select('id, title, body, image_url, created_at, user_id, category, hashtags, expert_endorsed_at, expert_endorsed_by, is_expert_approved, status')
+                .eq('user_id', viewedUserId)
+                .order('created_at', { ascending: false }));
+        }
+
         if (error) throw error;
+
+        // Reposts show the ORIGINAL author's identity (like Facebook).
+        const repostOriginalIds = [...new Set((posts || []).filter(p => p.repost_of).map(p => p.repost_of))];
+        const repostAuthorByPostId = new Map();
+        if (repostOriginalIds.length) {
+            try {
+                const { data: origPosts } = await supabase
+                    .from('posts').select('id, user_id').in('id', repostOriginalIds);
+                const origUserIdByPost = new Map((origPosts || []).map(p => [p.id, p.user_id]));
+                const origUserIds = [...new Set((origPosts || []).map(p => p.user_id).filter(Boolean))];
+                let origUsers = [];
+                if (origUserIds.length) {
+                    const { data: users } = await supabase
+                        .from('users')
+                        .select('id, full_name, username, course, avatar_url, is_expert, is_admin')
+                        .in('id', origUserIds);
+                    origUsers = users || [];
+                }
+                const origUserById = new Map(origUsers.map(u => [u.id, u]));
+                for (const p of posts || []) {
+                    if (!p.repost_of) continue;
+                    const ouid = origUserIdByPost.get(p.repost_of);
+                    const u = ouid ? origUserById.get(ouid) : null;
+                    if (u) repostAuthorByPostId.set(p.id, u);
+                }
+            } catch (_) { /* best-effort */ }
+        }
 
         if (typeof mergePostsExpertBadgeFromRpc === 'function') {
             await mergePostsExpertBadgeFromRpc(supabase, posts || []);
@@ -922,6 +945,20 @@ async function loadUserPosts() {
                 .eq('id', post.user_id)
                 .single();
             mergeLoadedPostUser(post, postUser);
+
+            const origUser = repostAuthorByPostId.get(post.id);
+            if (origUser) {
+                post.repost_actor_name = post.user?.full_name || post.user?.username || '';
+                post.user = {
+                    ...origUser,
+                    is_expert: !!origUser.is_expert || (origUser.id === currentUser?.id && profileViewerIsExpert),
+                    is_admin:
+                        (typeof mergeIsAdminFlag === 'function'
+                            ? mergeIsAdminFlag(origUser.id, !!origUser.is_admin, profileAdminUserIdSet)
+                            : !!origUser.is_admin) ||
+                        (origUser.id === currentUser?.id && profileViewerIsAdmin)
+                };
+            }
 
             // upvotes for this post
             const { count: upvotes } = await supabase
@@ -1138,7 +1175,7 @@ async function handleToggleCommentsClick() {
     try {
         const { data: comments, error } = await supabase
             .from('comments')
-            .select('id, body, created_at, user_id, user:user_id(full_name, username, is_expert, is_admin)')
+            .select('*, user:user_id(full_name, username, is_expert, is_admin)')
             .eq('post_id', postId)
             .eq('is_deleted', false)
             .order('created_at', { ascending: true });
@@ -1165,51 +1202,90 @@ async function handleToggleCommentsClick() {
             }
         }
 
+        section.dataset.replyParentId = '';
+        section.dataset.replyAuthorTag = '';
+
+        const replyHintHtml = `
+            <div class="comment-reply-hint" id="profile-comment-reply-hint-${postId}" style="display:none;"></div>`;
+
         const commentFormHtml =
             currentUser && !postingBlocked
                 ? `
-            <div class="comment-form" style="display:flex;gap:8px;margin:0 0 12px 0;">
+            <div class="comment-form profile-comment-form">
                 <input type="text" class="comment-input" id="profile-comment-input-${postId}"
-                    placeholder="Write a comment..." maxlength="500" style="flex:1;padding:8px 10px;border:1px solid #dfe6e9;border-radius:8px;">
-                <button type="button" class="btn-primary profile-comment-submit-btn" data-post-id="${postId}" style="padding:8px 12px;">Comment</button>
+                    placeholder="Write a comment or reply…" maxlength="500">
+                <button type="button" class="btn-primary profile-comment-submit-btn" data-post-id="${postId}">Post</button>
             </div>
         `
                 : currentUser && postingBlocked
-                  ? `<p style="color:#f39c12;font-size:13px;margin:0 0 12px 0;line-height:1.45;padding:8px 10px;border-radius:8px;background:rgba(243,156,18,0.12);">${escapeHtml(postingBlockedMsg)} You can still read comments below.</p>`
+                  ? `<p class="profile-comment-blocked-note">${escapeHtml(postingBlockedMsg)} You can still read comments below.</p>`
                   : '';
 
         const commentsHtml = (!comments || comments.length === 0)
-            ? '<small>No comments yet.</small>'
-            : comments.map((c) => {
-                const expertHere =
-                    !!(c.user?.is_expert) ||
-                    (c.user_id === currentUser?.id && profileViewerIsExpert);
-                const adminHere =
-                    !!(c.user?.is_admin) ||
-                    (c.user_id === currentUser?.id && profileViewerIsAdmin);
-                const cExpert =
-                    expertHere && typeof getExpertUserBadgeSvg === 'function'
-                        ? getExpertUserBadgeSvg(`pf-${postId}-${c.id}`, 16)
-                        : expertHere
-                          ? '<span class="expert-badge-fallback">Expert</span>'
-                          : '';
-                const cAdmin =
-                    adminHere && typeof getAdminUserBadgeHtml === 'function'
-                        ? getAdminUserBadgeHtml(`pf-${postId}-${c.id}`, 16)
-                        : adminHere
-                          ? '<span class="admin-badge-fallback">Admin</span>'
-                          : '';
-                return `
-                <div class="comment-item" style="margin-bottom:10px;">
-                    <strong>${escapeHtml(c.user?.full_name || c.user?.username || 'GC Student')}</strong>${cExpert}${cAdmin}
-                    <small style="color:#888;margin-left:6px;">${new Date(c.created_at).toLocaleDateString()}</small>
-                    <p style="margin:4px 0 0 0;">${escapeHtml(c.body || '')}</p>
-                </div>`;
-            }).join('');
+            ? '<p class="profile-comments-empty">No comments yet — start the conversation.</p>'
+            : (typeof buildCommentTreeHtml === 'function'
+                ? buildCommentTreeHtml(comments, postId)
+                : comments.map((c) => `
+                <div class="comment-thread">
+                    <div class="comment-header">
+                        <strong>${escapeHtml(c.user?.full_name || c.user?.username || 'GC Student')}</strong>
+                        <small>${formatDate(c.created_at)}</small>
+                    </div>
+                    <p class="comment-text">${escapeHtml(c.body || '')}</p>
+                </div>`).join(''));
 
-        container.innerHTML = `${commentFormHtml}<div class="profile-comments-list">${commentsHtml}</div>`;
+        container.innerHTML = `${replyHintHtml}${commentFormHtml}<div class="profile-comments-list comments-list">${commentsHtml}</div>`;
         container.querySelector('.profile-comment-submit-btn')?.addEventListener('click', () => {
             submitProfileComment(postId, container);
+        });
+
+        container.addEventListener('click', (e) => {
+            if (e.target.closest('.comment-reply-cancel-btn')) {
+                e.preventDefault();
+                section.dataset.replyParentId = '';
+                section.dataset.replyAuthorTag = '';
+                const hint = document.getElementById(`profile-comment-reply-hint-${postId}`);
+                if (hint) { hint.innerHTML = ''; hint.style.display = 'none'; }
+                return;
+            }
+            const moreRepliesBtn = e.target.closest('.btn-show-more-replies');
+            if (moreRepliesBtn) {
+                e.preventDefault();
+                const tid = moreRepliesBtn.getAttribute('data-replies-extra');
+                const box = tid ? document.getElementById(tid) : null;
+                const cnt = parseInt(moreRepliesBtn.getAttribute('data-hidden-count') || '0', 10) || 0;
+                if (!box) return;
+                const expanded = moreRepliesBtn.getAttribute('aria-expanded') === 'true';
+                if (expanded) {
+                    box.hidden = true;
+                    moreRepliesBtn.setAttribute('aria-expanded', 'false');
+                    moreRepliesBtn.textContent = `See ${cnt} more ${cnt === 1 ? 'reply' : 'replies'}`;
+                } else {
+                    box.hidden = false;
+                    moreRepliesBtn.setAttribute('aria-expanded', 'true');
+                    moreRepliesBtn.textContent = 'Show fewer replies';
+                }
+                return;
+            }
+            const replyBtn = e.target.closest('.btn-reply');
+            if (replyBtn) {
+                e.preventDefault();
+                const cid = replyBtn.getAttribute('data-comment-id') || '';
+                const author = (replyBtn.getAttribute('data-author-name') || 'User').trim().replace(/\s+/g, ' ');
+                section.dataset.replyParentId = cid;
+                section.dataset.replyAuthorTag = cid ? author : '';
+                const hint = document.getElementById(`profile-comment-reply-hint-${postId}`);
+                if (hint) {
+                    if (cid) {
+                        hint.innerHTML = `Replying to <strong>${escapeHtml(author)}</strong> · <button type="button" class="comment-reply-cancel-btn">Cancel</button>`;
+                        hint.style.display = 'block';
+                    } else {
+                        hint.innerHTML = '';
+                        hint.style.display = 'none';
+                    }
+                }
+                document.getElementById(`profile-comment-input-${postId}`)?.focus();
+            }
         });
     } catch (err) {
         console.error('Error loading profile post comments:', err);
@@ -1240,10 +1316,23 @@ async function submitProfileComment(postId, commentsContainer = null) {
 
     const input = commentsContainer?.querySelector(`#profile-comment-input-${postId}`) ||
         document.getElementById(`profile-comment-input-${postId}`);
-    const content = input?.value?.trim() || '';
+    const section = commentsContainer?.closest('.post-comments') ||
+        document.querySelector(`.post-comments[data-post-id="${postId}"]`);
+    const parentId = (section?.dataset?.replyParentId || '').trim() || null;
+    const replyTag = (section?.dataset?.replyAuthorTag || '').trim();
+    let content = input?.value?.trim() || '';
     if (!content) {
         showAppAlert('Missing Comment', 'Please write a comment.', 'error');
         return;
+    }
+
+    if (parentId && replyTag) {
+        const prefix = `@${replyTag} `;
+        const lower = content.toLowerCase();
+        const pLower = prefix.trim().toLowerCase();
+        if (!lower.startsWith(pLower) && !lower.startsWith(`@${replyTag.toLowerCase()}`)) {
+            content = prefix + content;
+        }
     }
 
     try {
@@ -1274,14 +1363,26 @@ async function submitProfileComment(postId, commentsContainer = null) {
             }
         }
 
-        const { error } = await supabase
+        const payload = { post_id: postId, user_id: currentUser.id, body: content };
+        if (parentId) payload.parent_comment_id = parentId;
+
+        let { data: inserted, error } = await supabase
             .from('comments')
-            .insert({
-                post_id: postId,
-                user_id: currentUser.id,
-                body: content
-            });
+            .insert(payload)
+            .select('id')
+            .maybeSingle();
+
+        if (error && parentId && /parent_comment_id/i.test(error.message || '')) {
+            delete payload.parent_comment_id;
+            ({ data: inserted, error } = await supabase
+                .from('comments')
+                .insert(payload)
+                .select('id')
+                .maybeSingle());
+        }
         if (error) throw error;
+
+        void notifyProfileComment(postId, parentId, inserted?.id || null);
 
         if (input) input.value = '';
         document.querySelectorAll(`.post-card[data-post-id="${postId}"] .comment-count`).forEach((countEl) => {
@@ -1305,15 +1406,17 @@ async function submitProfileComment(postId, commentsContainer = null) {
 function buildPostAvatarHtml(user, initials) {
     const url = resolveProfileAvatarUrl(user?.avatar_url);
     if (url) {
-        return `<img class="post-avatar post-avatar-img" src="${escapeHtml(url)}" alt="" width="45" height="45" loading="lazy" referrerpolicy="no-referrer">`;
+        return `<img class="post-avatar post-avatar-img" src="${escapeHtml(url).replace(/"/g, '&quot;')}" alt="" width="45" height="45" loading="lazy" referrerpolicy="no-referrer">`;
     }
     return `<div class="post-avatar post-avatar-fallback">${escapeHtml(initials)}</div>`;
 }
 
 function createPostCard(post, upvotes = 0, commentCount = 0, canDelete = false) {
-    const date = new Date(post.created_at).toLocaleDateString('en-US', {
-        month: 'short', day: 'numeric', year: 'numeric'
-    });
+    const date = typeof formatPostTimestamp === 'function'
+        ? formatPostTimestamp(post.created_at)
+        : new Date(post.created_at).toLocaleDateString('en-US', {
+            month: 'short', day: 'numeric', year: 'numeric'
+        });
 
     const MAX_PREVIEW_LENGTH = 300;
     const bodyPreview = post.body ? post.body.substring(0, MAX_PREVIEW_LENGTH) : '';
@@ -1363,6 +1466,13 @@ function createPostCard(post, upvotes = 0, commentCount = 0, canDelete = false) 
     const statusBadge = postStatus === 'pending' ? '<span class="post-status-badge pending">Pending Approval</span>' : 
                        postStatus === 'rejected' ? '<span class="post-status-badge rejected">Rejected</span>' : '';
 
+    const repostBanner = post.repost_of ? `
+        <div class="repost-banner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+            <span>Reposted${post.repost_actor_name ? ` by ${escapeHtml(post.repost_actor_name)}` : ''}${post.visibility === 'followers' ? ' · Followers only' : ''}</span>
+        </div>
+        ${post.repost_caption ? `<p class="repost-caption">${escapeHtml(post.repost_caption)}</p>` : ''}` : '';
+
     return `
         <div class="post-card" data-post-id="${post.id}" data-post-owner-id="${post.user_id || ''}">
             <div class="post-header">
@@ -1388,6 +1498,7 @@ function createPostCard(post, upvotes = 0, commentCount = 0, canDelete = false) 
                     </div>
                 </div>
             </div>
+            ${repostBanner}
             ${category ? `<div class="post-category">${getCategoryBadge(category)}</div>` : ''}
             ${statusBadge}
             ${expertApprovedStrip}
@@ -1426,6 +1537,7 @@ function createPostCard(post, upvotes = 0, commentCount = 0, canDelete = false) 
                 </div>
             </div>
             <div class="post-comments" data-post-id="${post.id}" style="display: none;">
+                <h4 class="comments-heading">Comments</h4>
                 <div class="comments-container"></div>
             </div>
         </div>`;
@@ -1699,8 +1811,7 @@ async function updateUserProfile(options = {}) {
         age:        userProfile.age,
         birthday:   userProfile.birthday || null,
         height:     userProfile.height,
-        weight:     userProfile.weight,
-        avatar_url: userProfile.avatar_url
+        weight:     userProfile.weight
     };
 
     const withVisibility = {
@@ -1745,11 +1856,13 @@ async function saveWellnessProfile(interests, goals, bio) {
         typeof readLifestylePersonalitySnapshot === 'function' ? readLifestylePersonalitySnapshot('profile') : {};
     const experience_story =
         typeof readLifestyleExperienceStory === 'function' ? readLifestyleExperienceStory('profile') : null;
+    const interests_text = document.getElementById('profileInterestsText')?.value?.trim() || null;
     const payload = {
         user_id: currentUser.id,
         content_interests: Array.isArray(interests) ? interests : [],
         fitness_goals: Array.isArray(goals) ? goals : [],
         bio: bio || null,
+        interests_text,
         activity_level: prev.activity_level ?? null,
         health_preferences: Array.isArray(prev.health_preferences) ? prev.health_preferences : [],
         personality_snapshot,
@@ -1764,33 +1877,46 @@ async function saveWellnessProfile(interests, goals, bio) {
 
 // ─── Avatar Upload ────────────────────────────────────────────────────────────
 async function handleProfilePictureUpload(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > MAX_FILE_SIZE) {
-        showAppAlert('Upload Failed', 'File must be under 2MB', 'error');
+    const input = e.target;
+    const file = input.files[0];
+    if (!file || input.disabled) return;
+    input.value = '';
+    if (!isOwnProfile || !currentUser?.id) {
+        showAppAlert('Profile unavailable', 'Sign in and open your own profile to change its picture.', 'error');
         return;
     }
-    if (!file.type.startsWith('image/')) {
-        showAppAlert('Invalid File', 'Please select an image', 'error');
+    if (file.size > MAX_FILE_SIZE || !file.type.startsWith('image/')) {
+        showAppAlert('Invalid picture', 'Choose an image no larger than 2 MB.', 'error');
         return;
     }
 
+    input.disabled = true;
+    let stage = 'Picture upload failed';
     try {
-        const ext      = file.name.split('.').pop();
-        const filePath = `profiles/${currentUser.id}-${Date.now()}.${ext}`;
+        const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1] || 'img';
+        const path = `profiles/${currentUser.id}-${Date.now()}.${extension}`;
+        const bucket = supabase.storage.from('profile-pictures');
+        const upload = await bucket.upload(path, file, { upsert: false });
+        if (upload.error) throw upload.error;
 
-        const { error: uploadError } = await supabase.storage
-            .from('profile-pictures')
-            .upload(filePath, file, { upsert: true });
-        if (uploadError) throw uploadError;
+        stage = 'Profile picture link could not be saved';
+        const { data } = bucket.getPublicUrl(path);
+        const saved = await supabase.from('users')
+            .update({ avatar_url: data.publicUrl })
+            .eq('id', currentUser.id)
+            .select('id')
+            .maybeSingle();
+        if (saved.error) throw saved.error;
+        if (!saved.data) throw new Error('No editable profile row was found for this account.');
 
-        const { data: urlData } = supabase.storage.from('profile-pictures').getPublicUrl(filePath);
-        userProfile.avatar_url = urlData.publicUrl;
+        userProfile.avatar_url = data.publicUrl;
+        stage = 'Picture saved but preview failed';
         setProfilePictureFromUser();
-        await updateUserProfile();
     } catch (err) {
-        console.error('Avatar upload error:', err);
-        showAppAlert('Upload Failed', 'Error uploading picture. Please try again.', 'error');
+        console.error(stage, err);
+        showAppAlert(stage, err?.message || 'Please check your connection and try again.', 'error');
+    } finally {
+        input.disabled = false;
     }
 }
 
@@ -1816,7 +1942,7 @@ function ensureLifestyleModal() {
 function openEditProfileModal(mode = 'edit') {
     document.getElementById('editUsername').value = userProfile.username  || '';
     document.getElementById('editBio').value      = userProfile.bio       || '';
-    document.getElementById('editCourse').value   = userProfile.course    || '';
+    applyStoredCourseToSelects(userProfile.course || '');
     document.getElementById('editAge').value      = userProfile.age       || '';
     const birthdayInput = document.getElementById('editBirthday');
     if (birthdayInput) birthdayInput.value = userProfile.birthday || '';
@@ -1848,15 +1974,19 @@ function openEditProfileModal(mode = 'edit') {
     });
     const wellnessBioInput = document.getElementById('editWellnessBio');
     if (wellnessBioInput) wellnessBioInput.value = userWellnessProfile?.bio || '';
+    const interestsTextInput = document.getElementById('profileInterestsText');
+    if (interestsTextInput) interestsTextInput.value = userWellnessProfile?.interests_text || '';
     const snap = parseWellnessPersonalitySnapshot(userWellnessProfile?.personality_snapshot);
-    const setSel = (id, val) => {
-        const el = document.getElementById(id);
-        if (el) el.value = val || '';
+    const setChecks = (name, val) => {
+        const vals = Array.isArray(val) ? val : val ? [val] : [];
+        document.querySelectorAll(`input[name="${name}"]`).forEach((cb) => {
+            cb.checked = vals.includes(cb.value);
+        });
     };
-    setSel('profilePersonalityMotivation', snap.motivation);
-    setSel('profilePersonalityTraining', snap.training_vibe);
-    setSel('profilePersonalitySocial', snap.social_energy);
-    setSel('profilePersonalityLearning', snap.learning_style);
+    setChecks('profilePersonalityMotivation', snap.motivation);
+    setChecks('profilePersonalityTraining', snap.training_vibe);
+    setChecks('profilePersonalitySocial', snap.social_energy);
+    setChecks('profilePersonalityLearning', snap.learning_style);
     const expEl = document.getElementById('profileExperienceStory');
     if (expEl) expEl.value = userWellnessProfile?.experience_story || '';
     updateBioCharCount();
@@ -2082,8 +2212,8 @@ async function loadFollowingList() {
                 ? getAdminUserBadgeHtml(`fol-${u.id}`, 18)
                 : (uIsAdmin ? ' • Admin' : '');
 
-            const avatarHtml = u.avatar_url
-                ? `<img class="following-user-avatar" src="${escapeHtml(u.avatar_url)}" alt="${escapeHtml(name)}">`
+            const avatarHtml = resolveProfileAvatarUrl(u.avatar_url)
+                ? `<img class="following-user-avatar" src="${escapeHtml(resolveProfileAvatarUrl(u.avatar_url)).replace(/"/g, '&quot;')}" alt="${escapeHtml(name)}">`
                 : `<div class="following-user-avatar fallback">${escapeHtml(initials)}</div>`;
 
             return `
@@ -2185,8 +2315,8 @@ async function loadFollowersList() {
                 ? getAdminUserBadgeHtml(`folw-${u.id}`, 18)
                 : (uIsAdmin ? ' • Admin' : '');
 
-            const avatarHtml = u.avatar_url
-                ? `<img class="following-user-avatar" src="${escapeHtml(u.avatar_url)}" alt="${escapeHtml(name)}">`
+            const avatarHtml = resolveProfileAvatarUrl(u.avatar_url)
+                ? `<img class="following-user-avatar" src="${escapeHtml(resolveProfileAvatarUrl(u.avatar_url)).replace(/"/g, '&quot;')}" alt="${escapeHtml(name)}">`
                 : `<div class="following-user-avatar fallback">${escapeHtml(initials)}</div>`;
 
             return `
@@ -2283,6 +2413,7 @@ function viewFullPost(post, counts = {}) {
         </div>
         <div class="full-post-comments">
             <div class="post-comments" data-post-id="${post.id}" style="display:none;">
+                <h4 class="comments-heading">Comments</h4>
                 <div class="comments-container"></div>
             </div>
         </div>
@@ -2327,6 +2458,9 @@ function setupEventListeners() {
     });
     document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', switchTab));
     document.getElementById('editBio')?.addEventListener('input', updateBioCharCount);
+    document.getElementById('editCollege')?.addEventListener('change', (e) => {
+        populateCourseSelect(e.target.value, '');
+    });
     document.getElementById('logoutBtn')?.addEventListener('click', handleLogout);
     document.getElementById('darkModeToggle')?.addEventListener('click', toggleDarkMode);
     document.getElementById('editProfileModal')?.addEventListener('click', (e) => {
@@ -2378,4 +2512,84 @@ function applyProfileViewMode() {
         if (lifeBtn) lifeBtn.style.display = 'inline-flex';
         if (editPictureBtn) editPictureBtn.style.display = '';
     }
+}
+
+// Notify post owner (top-level) or parent commenter (reply) — mirrors feed behavior.
+async function notifyProfileComment(postId, parentCommentId, newCommentId) {
+    if (!currentUser?.id || !postId) return;
+    try {
+        let actorName = '';
+        const metaName = (currentUser?.user_metadata?.full_name || '').trim();
+        const metaLocal = (currentUser?.email || '').split('@')[0].trim();
+        if (metaName && metaName !== metaLocal) actorName = metaName;
+        if (!actorName) {
+            const { data: actorRow } = await supabase
+                .from('users')
+                .select('full_name, username, email')
+                .eq('id', currentUser.id)
+                .maybeSingle();
+            actorName = typeof pickDisplayName === 'function'
+                ? pickDisplayName(actorRow || { email: currentUser.email })
+                : (actorRow?.full_name || actorRow?.username || currentUser?.email?.split('@')?.[0] || 'Someone');
+        }
+
+        let targetUserId = null;
+        let type = 'comment';
+        let title = 'New comment on your post';
+        let message = `${actorName} commented on your post.`;
+
+        if (parentCommentId) {
+            const { data: parent } = await supabase
+                .from('comments')
+                .select('user_id')
+                .eq('id', parentCommentId)
+                .maybeSingle();
+            if (parent?.user_id && parent.user_id !== currentUser.id) {
+                targetUserId = parent.user_id;
+                type = 'comment_reply';
+                title = 'New reply to your comment';
+                message = `${actorName} replied to you in a comment thread.`;
+            }
+        }
+        if (!targetUserId && viewedUserId && viewedUserId !== currentUser.id) {
+            targetUserId = viewedUserId;
+        }
+        if (!targetUserId || targetUserId === currentUser.id) return;
+
+        const row = {
+            user_id: targetUserId,
+            actor_id: currentUser.id,
+            type,
+            title,
+            message,
+            is_read: false,
+            post_id: postId,
+            comment_id: newCommentId || null
+        };
+        if (typeof insertNotificationRow === 'function') {
+            await insertNotificationRow(supabase, row);
+        } else {
+            await supabase.from('notifications').insert(row);
+        }
+    } catch (err) {
+        console.warn('Profile comment notification skipped:', err?.message || err);
+    }
+}
+
+// ─── College / Course cascading dropdowns (Edit Profile) ────────────────────
+// Program data + generic populate helpers live in 0_Utilities.js (shared with Expert Application).
+function populateCollegeSelect() {
+    const sel = document.getElementById('editCollege');
+    if (!sel || sel.options.length > 1) return;
+    populateCollegeSelectOptions(sel);
+}
+
+function populateCourseSelect(collegeAbbr, selectedValue = '') {
+    populateCourseSelectOptions(document.getElementById('editCourse'), collegeAbbr, selectedValue);
+}
+
+// Parse a stored course value ("CCS - BSIT", or legacy free text) into the selects.
+function applyStoredCourseToSelects(stored) {
+    populateCollegeSelect();
+    applyStoredCourseToSelectsElements(document.getElementById('editCollege'), document.getElementById('editCourse'), stored);
 }

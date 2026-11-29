@@ -19,6 +19,12 @@ const TIME_SLOTS = [
     '09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00'
 ];
 
+// Student cancellation policy (see Terms of Agreement)
+const MAX_STUDENT_CANCELLATIONS = 2;
+const MIN_CANCELLATION_NOTICE_HOURS = 4;
+// A student may only be declined twice — after that they must contact the office.
+const MAX_STUDENT_REJECTIONS = 2;
+
 // Initialize the module
 async function initGuidanceCounselling() {
     try {
@@ -52,8 +58,10 @@ async function initGuidanceCounselling() {
         const today = new Date().toISOString().split('T')[0];
         const sessionDateInput = document.getElementById('sessionDate');
         const unavailableDateInput = document.getElementById('unavailableDate');
+        const unavailableTimeDateInput = document.getElementById('unavailableTimeDate');
         if (sessionDateInput) sessionDateInput.min = today;
         if (unavailableDateInput) unavailableDateInput.min = today;
+        if (unavailableTimeDateInput) unavailableTimeDateInput.min = today;
 
         // Initialize calendar (only if the calendar markup exists)
         if (document.getElementById('calendarGrid')) {
@@ -63,6 +71,7 @@ async function initGuidanceCounselling() {
         // Load sessions
         await loadUserSessions();
         await loadUnavailableDates();
+        maybeNotifyUpcomingSessions();
 
         // Show appropriate view
         if (isAdmin) {
@@ -146,8 +155,8 @@ function setupEventListeners() {
     // Topic selection
     document.getElementById('sessionTopic')?.addEventListener('change', updateBookButton);
 
-    // Email confirmation
-    document.getElementById('emailConfirmation')?.addEventListener('change', updateBookButton);
+    // Reservation acknowledgment
+    document.getElementById('bookingConfirm')?.addEventListener('change', updateBookButton);
 
     // Schedule button
     document.getElementById('scheduleBtn')?.addEventListener('click', scheduleSession);
@@ -162,6 +171,9 @@ function setupEventListeners() {
 
     // Add unavailable date (admin)
     document.getElementById('addUnavailableDate')?.addEventListener('click', addUnavailableDate);
+
+    // Block a specific time slot (admin)
+    document.getElementById('addUnavailableTime')?.addEventListener('click', addUnavailableTime);
 
     // Success modal
     document.getElementById('closeSuccessModal')?.addEventListener('click', () => {
@@ -318,6 +330,19 @@ function formatTimeSlot(time) {
 async function onSessionDateSelected(date) {
     if (!date) return;
 
+    // Reject past dates outright
+    if (isPastBookingDateTime(date, '23:59')) {
+        if (typeof CustomAlert !== 'undefined') {
+            CustomAlert.show('Date unavailable', 'That date has already passed. Please pick a future date.', 'warning');
+        }
+        document.getElementById('sessionDate').value = '';
+        selectedDate = null;
+        selectedTime = null;
+        resetTimeSlotSelect();
+        updateBookButton();
+        return;
+    }
+
     // Check if weekend
     const dayOfWeek = new Date(date + 'T00:00:00').getDay();
     if (dayOfWeek === 0 || dayOfWeek === 6) {
@@ -361,9 +386,10 @@ function resetTimeSlotSelect() {
     updateBookButton();
 }
 
-// Fetch taken slots for a date and mark them disabled in the select.
+// Fetch taken slots + admin-blocked times for a date and mark them disabled.
 async function loadBookedSlotsForDate(date) {
     bookedSlotsForDate = new Set();
+    const blockedTimes = new Set();
     try {
         // gcfs_booked_slots() exposes only date/time/status so
         // students can see booked slots without reading other bookings.
@@ -407,16 +433,46 @@ async function loadBookedSlotsForDate(date) {
         } catch (_) {}
     }
 
+    // Admin-blocked time slots for this date (SQL/027 table; ignore if missing)
+    try {
+        const { data: blocked } = await supabase
+            .from('counselling_unavailable_times')
+            .select('time_slot')
+            .eq('unavailable_date', date);
+        (blocked || []).forEach(b => {
+            const t = String(b.time_slot || '').slice(0, 5);
+            if (t) blockedTimes.add(t);
+        });
+    } catch (_) { /* table may not exist yet */ }
+
     const select = document.getElementById('sessionTime');
     if (!select) return;
     select.innerHTML = '<option value="">Select a time slot</option>';
+    const now = new Date();
+    const todayStr = now.toLocaleDateString('en-CA'); // YYYY-MM-DD, local
+    const isToday = date === todayStr;
     let availableCount = 0;
     TIME_SLOTS.forEach(t => {
         const booked = bookedSlotsForDate.has(t);
+        const blocked = blockedTimes.has(t);
+        let passed = false;
+        if (isToday) {
+            const [h, m] = t.split(':').map(Number);
+            const slotStart = new Date(now);
+            slotStart.setHours(h, m || 0, 0, 0);
+            passed = slotStart.getTime() <= now.getTime();
+        }
+        const unavailable = booked || blocked || passed;
         const opt = document.createElement('option');
         opt.value = t;
-        opt.textContent = booked ? `${formatTimeSlot(t)} — Fully Booked` : formatTimeSlot(t);
-        if (booked) {
+        opt.textContent = booked
+            ? `${formatTimeSlot(t)} — Fully Booked`
+            : blocked
+                ? `${formatTimeSlot(t)} — Unavailable`
+                : passed
+                    ? `${formatTimeSlot(t)} — Passed`
+                    : formatTimeSlot(t);
+        if (unavailable) {
             opt.disabled = true;
         } else {
             availableCount++;
@@ -482,6 +538,22 @@ async function insertNotification(recipientId, type, title, message) {
     }
 }
 
+// Append an entry to the counselling audit log (SQL/028). Silent on failure.
+async function logCounsellingAudit(action, bookingId, details) {
+    try {
+        const actorName = currentUserProfile?.full_name || currentUserProfile?.username || null;
+        await supabase.from('counselling_audit_log').insert({
+            booking_id: bookingId || null,
+            action,
+            actor_id: currentUser?.id || null,
+            actor_name: actorName,
+            details: details || null
+        });
+    } catch (e) {
+        console.warn('Audit log insert failed:', e?.message || e);
+    }
+}
+
 function studentDisplayName(user) {
     return currentUserProfile?.full_name
         || currentUserProfile?.username
@@ -494,17 +566,63 @@ function studentDisplayName(user) {
 // Update book button state
 function updateBookButton() {
     const btn = document.getElementById('scheduleBtn');
-    const date = document.getElementById('sessionDate').value;
-    const time = document.getElementById('sessionTime').value;
-    const topic = document.getElementById('sessionTopic').value;
-    const emailConfirm = document.getElementById('emailConfirmation').checked;
+    const date = document.getElementById('sessionDate')?.value;
+    const time = document.getElementById('sessionTime')?.value;
+    const topic = document.getElementById('sessionTopic')?.value;
+    const confirmOk = document.getElementById('bookingConfirm')?.checked;
 
-    btn.disabled = !(date && time && topic && emailConfirm);
+    btn.disabled = !(date && time && topic && confirmOk);
+}
+
+// True if the chosen date+time is already in the past (slot start time).
+function isPastBookingDateTime(dateStr, timeStr) {
+    if (!dateStr || !timeStr) return false;
+    const [h, m] = String(timeStr).split(':').map(Number);
+    const slotStart = new Date(`${dateStr}T${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}:00`);
+    return slotStart.getTime() <= Date.now();
 }
 
 // Schedule a session (creates a PENDING booking — admin must approve)
 async function scheduleSession() {
     const btn = document.getElementById('scheduleBtn');
+
+    // Date/time validation — past slots are not bookable
+    if (isPastBookingDateTime(selectedDate, selectedTime)) {
+        CustomAlert.show('Invalid schedule', 'That date and time has already passed. Please pick a future slot.', 'warning');
+        return;
+    }
+
+    // One active booking per student — re-check server-side state
+    try {
+        const { count } = await supabase
+            .from('counselling_bookings')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', currentUser.id)
+            .in('status', ['pending', 'scheduled']);
+        if ((count || 0) > 0) {
+            CustomAlert.show('Already booked', 'You already have a counselling session booked. Cancel it first if you need a different slot.', 'warning');
+            await loadUserSessions();
+            return;
+        }
+    } catch (_) { /* fall through — the insert guard below still applies */ }
+
+    // Max 2 rejected requests per student — after that they must contact the office
+    try {
+        const { count: rejectedCount } = await supabase
+            .from('counselling_bookings')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', currentUser.id)
+            .eq('status', 'rejected');
+        if ((rejectedCount || 0) >= MAX_STUDENT_REJECTIONS) {
+            CustomAlert.show(
+                'Booking limit reached',
+                `You have reached the maximum of ${MAX_STUDENT_REJECTIONS} declined session requests. Please visit the Guidance Office in person or contact them directly for assistance.`,
+                'warning'
+            );
+            return;
+        }
+    } catch (_) { /* fall through */ }
+
     btn.disabled = true;
     btn.textContent = 'Scheduling...';
 
@@ -571,6 +689,9 @@ async function scheduleSession() {
 
         if (error) throw error;
 
+        await logCounsellingAudit('booking_requested', data?.[0]?.id,
+            `${studentDisplayName(currentUser)} requested ${selectedDate} ${selectedTime} — ${document.getElementById('sessionTopic').value}`);
+
         // Notify all admins that a new booking request came in
         const adminIds = await getAdminUserIds();
         const dateLabel = new Date(selectedDate + 'T00:00:00').toLocaleDateString('en-US', {
@@ -594,10 +715,11 @@ async function scheduleSession() {
 
         // Reset form
         document.getElementById('sessionDate').value = '';
-        document.getElementById('sessionTime').innerHTML = '<option value="">Select a time slot</option>' + TIME_SLOTS.map(t => `<option value="${t}">${formatTime(t)}</option>`).join('');
+        resetTimeSlotSelect();
         document.getElementById('sessionTopic').value = '';
         document.getElementById('sessionNotes').value = '';
-        document.getElementById('emailConfirmation').checked = false;
+        const confirmBox = document.getElementById('bookingConfirm');
+        if (confirmBox) confirmBox.checked = false;
         selectedDate = null;
         selectedTime = null;
         bookedSlotsForDate = new Set();
@@ -633,6 +755,12 @@ async function loadUserSessions() {
 
         if (error) throw error;
 
+        // One active booking per student: hide the booking form while a
+        // pending/scheduled session exists.
+        const hasActive = (sessions || []).length > 0;
+        document.getElementById('bookingFormSection')?.classList.toggle('hidden', hasActive);
+        document.getElementById('activeBookingNotice')?.classList.toggle('hidden', !hasActive);
+
         const sessionsList = document.getElementById('upcomingSessionsList');
         
         if (!sessions || sessions.length === 0) {
@@ -641,18 +769,38 @@ async function loadUserSessions() {
         }
 
         const statusLabel = { pending: 'Pending approval', scheduled: 'Scheduled' };
+        const cancellationsUsed = await countStudentCancellations();
+        const cancellationsLeft = Math.max(0, MAX_STUDENT_CANCELLATIONS - cancellationsUsed);
 
-        let html = '';
+        let html = `<p class="cancellation-usage-note">Cancellations remaining: <strong>${cancellationsLeft} of ${MAX_STUDENT_CANCELLATIONS}</strong> — cancellations must be made at least ${MIN_CANCELLATION_NOTICE_HOURS} hours before the session and require a reason.</p>`;
         sessions.forEach(session => {
             const date = new Date(session.session_date + 'T00:00:00');
-            const formattedDate = date.toLocaleDateString('en-US', { 
-                weekday: 'long', 
-                year: 'numeric', 
+            const formattedDate = date.toLocaleDateString('en-US', {
+                weekday: 'long',
+                year: 'numeric',
                 month: 'long',
-                day: 'numeric' 
+                day: 'numeric'
             });
 
             const st = session.status || 'scheduled';
+
+            // Per-card cancel eligibility (same rules as cancelSession)
+            let cancelBtn = '';
+            if (!['cancelled', 'completed', 'rejected'].includes(st)) {
+                let disabledReason = '';
+                if (cancellationsLeft <= 0) {
+                    disabledReason = 'title="No cancellations remaining"';
+                } else if (st === 'scheduled') {
+                    const [ch, cm] = String(session.time_slot || '0:0').split(':').map(Number);
+                    const apptStart = new Date(`${session.session_date}T${String(ch).padStart(2, '0')}:${String(cm || 0).padStart(2, '0')}:00`);
+                    if ((apptStart.getTime() - Date.now()) / 3600000 < MIN_CANCELLATION_NOTICE_HOURS) {
+                        disabledReason = `title="Cancellations must be made at least ${MIN_CANCELLATION_NOTICE_HOURS} hours before the session"`;
+                    }
+                }
+                cancelBtn = disabledReason
+                    ? `<button class="btn-cancel" disabled ${disabledReason}>Cancel Session</button>`
+                    : `<button class="btn-cancel" onclick="cancelSession('${session.id}')">Cancel Session</button>`;
+            }
 
             html += `
                 <div class="session-card">
@@ -664,8 +812,10 @@ async function loadUserSessions() {
                         <p><strong>Topic:</strong> ${session.topic}</p>
                         ${session.notes ? `<p><strong>Notes:</strong> ${session.notes}</p>` : ''}
                         <p><strong>Status:</strong> <span class="status-badge ${st}">${statusLabel[st] || st}</span></p>
+                        ${st === 'rejected' && session.rejection_reason ? `<p class="rejection-reason-note"><strong>Reason:</strong> ${session.rejection_reason}</p>` : ''}
+                        ${st === 'scheduled' ? '<p class="arrive-early-note">Please arrive at least 10 minutes before your scheduled time.</p>' : ''}
                     </div>
-                    <button class="btn-cancel" onclick="cancelSession('${session.id}')">Cancel Session</button>
+                    ${cancelBtn}
                 </div>
             `;
         });
@@ -717,23 +867,118 @@ async function loadUnavailableDates() {
     }
 }
 
-// Cancel a session
-async function cancelSession(sessionId) {
-    if (!confirm('Are you sure you want to cancel this session?')) {
-        return;
+// How many sessions this student has already cancelled
+async function countStudentCancellations() {
+    try {
+        const { count, error } = await supabase
+            .from('counselling_bookings')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', currentUser.id)
+            .eq('status', 'cancelled');
+        if (error) return 0;
+        return count || 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
+// Can this booking still be cancelled by the student?
+// Returns { ok: true } or { ok: false, message }.
+async function checkCancellationAllowed(session) {
+    const used = await countStudentCancellations();
+    if (used >= MAX_STUDENT_CANCELLATIONS) {
+        return {
+            ok: false,
+            message: `You have already used all ${MAX_STUDENT_CANCELLATIONS} allowed cancellations. Please attend your session or contact the Guidance Office.`
+        };
     }
 
+    // The 4-hour notice rule applies to confirmed ('scheduled') sessions;
+    // pending requests can still be withdrawn freely.
+    if ((session.status || 'scheduled') === 'scheduled') {
+        const [h, m] = String(session.time_slot || '0:0').split(':').map(Number);
+        const apptStart = new Date(`${session.session_date}T${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}:00`);
+        const hoursUntil = (apptStart.getTime() - Date.now()) / 3600000;
+        if (hoursUntil < MIN_CANCELLATION_NOTICE_HOURS) {
+            return {
+                ok: false,
+                message: `Cancellations must be made at least ${MIN_CANCELLATION_NOTICE_HOURS} hours before the session. Please contact the Guidance Office if you cannot attend.`
+            };
+        }
+    }
+
+    return { ok: true, used };
+}
+
+// Cancel a session — requires a reason, enforces the 2x / 4-hour policy
+async function cancelSession(sessionId) {
     try {
+        const { data: session, error: fetchErr } = await supabase
+            .from('counselling_bookings')
+            .select('id, user_id, session_date, time_slot, status')
+            .eq('id', sessionId)
+            .eq('user_id', currentUser.id)
+            .maybeSingle();
+        if (fetchErr) throw fetchErr;
+        if (!session) {
+            CustomAlert.show('Error', 'Session not found.', 'error');
+            return;
+        }
+        if (['cancelled', 'completed', 'rejected'].includes(session.status)) {
+            CustomAlert.show('Already handled', 'This session can no longer be cancelled.', 'warning');
+            await loadUserSessions();
+            return;
+        }
+
+        const check = await checkCancellationAllowed(session);
+        if (!check.ok) {
+            CustomAlert.show('Cannot cancel', check.message, 'warning');
+            await loadUserSessions();
+            return;
+        }
+
+        const reason = await promptCancelReason();
+        if (reason === null) return; // user dismissed
+        if (!reason.trim()) {
+            CustomAlert.show('Reason required', 'Please provide a reason for cancelling your session.', 'warning');
+            return;
+        }
+
         const { error } = await supabase
             .from('counselling_bookings')
-            .update({ status: 'cancelled' })
+            .update({
+                status: 'cancelled',
+                cancel_reason: reason.trim(),
+                cancelled_at: new Date().toISOString(),
+                cancelled_by: currentUser.id
+            })
             .eq('id', sessionId);
 
         if (error) throw error;
 
-        if (typeof CustomAlert !== 'undefined') {
-            CustomAlert.show('Success', 'Session cancelled successfully.', 'success');
-        }
+        await logCounsellingAudit('booking_cancelled', sessionId,
+            `Student cancelled — reason: ${reason.trim()}`);
+
+        // Let admins know a student cancelled (with the reason)
+        const adminIds = await getAdminUserIds();
+        const dateLabel = new Date(session.session_date + 'T00:00:00').toLocaleDateString('en-US', {
+            weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
+        });
+        await Promise.all(adminIds.map(uid => insertNotification(
+            uid,
+            'counselling_booking_cancelled',
+            'Counselling session cancelled',
+            `${studentDisplayName(currentUser)} cancelled their session on ${dateLabel} at ${formatTime(session.time_slot)}. Reason: ${reason.trim()}`
+        )));
+
+        const remaining = MAX_STUDENT_CANCELLATIONS - ((check.used ?? 0) + 1);
+        CustomAlert.show(
+            'Session cancelled',
+            remaining > 0
+                ? `Session cancelled successfully. You have ${remaining} cancellation${remaining === 1 ? '' : 's'} remaining.`
+                : 'Session cancelled successfully. Note: you have used all allowed cancellations.',
+            'success'
+        );
 
         await loadUserSessions();
 
@@ -752,7 +997,7 @@ async function loadAdminBookings() {
             .from('counselling_bookings')
             .select(`
                 *,
-                user:users(full_name, email, username)
+                user:users!counselling_bookings_user_id_fkey(full_name, email, username)
             `)
             .order('session_date', { ascending: false });
 
@@ -809,6 +1054,9 @@ async function loadAdminBookings() {
                         <p><strong>Time:</strong> ${formatTime(booking.time_slot)}</p>
                         <p><strong>Topic:</strong> ${booking.topic}</p>
                         ${booking.notes ? `<p><strong>Notes:</strong> ${booking.notes}</p>` : ''}
+                        ${booking.cancel_reason ? `<p><strong>Cancellation reason:</strong> ${booking.cancel_reason}</p>` : ''}
+                        ${booking.rejection_reason ? `<p><strong>Rejection reason:</strong> ${booking.rejection_reason}</p>` : ''}
+                        ${booking.cancelled_at ? `<p><strong>Cancelled:</strong> ${new Date(booking.cancelled_at).toLocaleString('en-US')}</p>` : ''}
                     </div>
                     <div class="booking-actions">
                         <button class="btn-copy" onclick="copyBookingDetails('${booking.id}')">Copy Details</button>
@@ -816,8 +1064,8 @@ async function loadAdminBookings() {
                             <button class="btn-approve" onclick="adminApproveBooking('${booking.id}')">Approve</button>
                             <button class="btn-reject" onclick="adminRejectBooking('${booking.id}')">Reject</button>
                         ` : ''}
-                        ${!['cancelled', 'rejected', 'completed'].includes(statusClass) ? `<button class="btn-cancel" onclick="adminCancelBooking('${booking.id}')">Cancel</button>` : ''}
                         ${statusClass === 'scheduled' ? `<button class="btn-complete" onclick="adminCompleteBooking('${booking.id}')">Mark Complete</button>` : ''}
+                        <button class="btn-remove-date" onclick="adminDeleteBooking('${booking.id}')">Delete</button>
                     </div>
                 </div>
             `;
@@ -872,6 +1120,9 @@ async function adminCancelBooking(bookingId) {
 
         if (error) throw error;
 
+        await logCounsellingAudit('booking_cancelled_admin', bookingId,
+            'Admin cancelled the booking');
+
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Success', 'Booking cancelled successfully.', 'success');
         }
@@ -922,6 +1173,9 @@ async function adminApproveBooking(bookingId) {
             .eq('id', bookingId);
         if (error) throw error;
 
+        await logCounsellingAudit('booking_approved', bookingId,
+            `Approved ${booking.session_date} ${booking.time_slot} for student`);
+
         const dateLabel = new Date(booking.session_date + 'T00:00:00').toLocaleDateString('en-US', {
             weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
         });
@@ -929,7 +1183,7 @@ async function adminApproveBooking(bookingId) {
             booking.user_id,
             'counselling_booking_approved',
             'Your counselling session was approved',
-            `An Admin has approved your schedule. Please check your Gordon College Gmail for more details regarding your scheduled session on ${dateLabel} at ${formatTime(booking.time_slot)}.`
+            `An Admin has approved your schedule. Your session is on ${dateLabel} at ${formatTime(booking.time_slot)}. Please go to the Guidance Office (Room 125, Main Building) in person and arrive at least 10 minutes early.`
         );
 
         CustomAlert.show('Approved', 'Booking approved — the student has been notified.', 'success');
@@ -940,7 +1194,7 @@ async function adminApproveBooking(bookingId) {
     }
 }
 
-// Admin: Reject a pending booking → notifies the student
+// Admin: Reject a pending booking → requires a reason, notifies the student
 async function adminRejectBooking(bookingId) {
     try {
         const { data: booking, error: fetchErr } = await supabase
@@ -955,11 +1209,29 @@ async function adminRejectBooking(bookingId) {
             return;
         }
 
-        const { error } = await supabase
+        const reason = await promptAdminRejectReason();
+        if (reason === null) return; // admin backed out
+
+        let { error } = await supabase
             .from('counselling_bookings')
-            .update({ status: 'rejected', updated_at: new Date().toISOString() })
+            .update({
+                status: 'rejected',
+                rejection_reason: reason,
+                updated_at: new Date().toISOString()
+            })
             .eq('id', bookingId);
+        if (error && /column|schema cache/i.test(String(error.message || ''))) {
+            // rejection_reason column missing — run SQL/032; reason still reaches the student.
+            console.warn('rejection_reason column missing:', error.message);
+            ({ error } = await supabase
+                .from('counselling_bookings')
+                .update({ status: 'rejected', updated_at: new Date().toISOString() })
+                .eq('id', bookingId));
+        }
         if (error) throw error;
+
+        await logCounsellingAudit('booking_rejected', bookingId,
+            `Rejected ${booking.session_date} ${booking.time_slot} — reason: ${reason}`);
 
         const dateLabel = new Date(booking.session_date + 'T00:00:00').toLocaleDateString('en-US', {
             weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
@@ -968,14 +1240,39 @@ async function adminRejectBooking(bookingId) {
             booking.user_id,
             'counselling_booking_rejected',
             'Your counselling request was not approved',
-            `Your requested session on ${dateLabel} at ${formatTime(booking.time_slot)} could not be approved. Please book a different slot or contact the Guidance Office.`
+            `Your requested session on ${dateLabel} at ${formatTime(booking.time_slot)} could not be approved.\n\nReason: ${reason}\n\nPlease book a different slot or contact the Guidance Office.`
         );
 
-        CustomAlert.show('Rejected', 'Request rejected — the student has been notified.', 'success');
+        CustomAlert.show('Rejected', 'Request rejected — the student has been notified with your reason.', 'success');
         await loadAdminBookings();
     } catch (error) {
         console.error('Error rejecting booking:', error);
         CustomAlert.show('Error', 'Failed to reject booking. Please try again.', 'error');
+    }
+}
+
+// Admin: Permanently delete a booking (audit-logged)
+async function adminDeleteBooking(bookingId) {
+    const booking = adminBookingsCache.find(b => b.id === bookingId);
+    if (!confirm('Permanently delete this booking record? This cannot be undone — it will be recorded in the audit log.')) {
+        return;
+    }
+
+    try {
+        await logCounsellingAudit('booking_deleted', bookingId,
+            `Admin deleted booking${booking ? ` (${booking.session_date} ${booking.time_slot}, ${booking.user?.full_name || booking.user?.username || 'student'})` : ''}`);
+
+        const { error } = await supabase
+            .from('counselling_bookings')
+            .delete()
+            .eq('id', bookingId);
+        if (error) throw error;
+
+        CustomAlert.show('Deleted', 'Booking record deleted.', 'success');
+        await loadAdminBookings();
+    } catch (error) {
+        console.error('Error deleting booking:', error);
+        CustomAlert.show('Error', 'Failed to delete booking. Please try again.', 'error');
     }
 }
 
@@ -988,6 +1285,8 @@ async function adminCompleteBooking(bookingId) {
             .eq('id', bookingId);
 
         if (error) throw error;
+
+        await logCounsellingAudit('booking_completed', bookingId, 'Marked as completed');
 
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Success', 'Booking marked as complete.', 'success');
@@ -1025,6 +1324,7 @@ async function addUnavailableDate() {
         dateInput.value = '';
         await loadUnavailableDates();
         await loadAdminUnavailableDates();
+        await loadAdminUnavailableTimes();
 
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Success', 'Date marked as unavailable.', 'success');
@@ -1080,6 +1380,94 @@ async function loadAdminUnavailableDates() {
     }
 }
 
+// Admin: Block a specific time slot on a date
+async function addUnavailableTime() {
+    const dateInput = document.getElementById('unavailableTimeDate');
+    const timeSelect = document.getElementById('unavailableTimeSlot');
+    const date = dateInput?.value;
+    const time = timeSelect?.value;
+
+    if (!date || !time) {
+        CustomAlert.show('Error', 'Please select both a date and a time slot.', 'error');
+        return;
+    }
+
+    try {
+        const { error } = await supabase
+            .from('counselling_unavailable_times')
+            .insert([{ unavailable_date: date, time_slot: time }]);
+
+        if (error) {
+            if (/duplicate key|unique constraint/i.test(String(error.message || ''))) {
+                CustomAlert.show('Already blocked', 'That time slot is already blocked for this date.', 'warning');
+                return;
+            }
+            throw error;
+        }
+
+        dateInput.value = '';
+        timeSelect.value = '';
+        await loadAdminUnavailableTimes();
+        if (selectedDate === date) await loadBookedSlotsForDate(date);
+
+        CustomAlert.show('Success', 'Time slot blocked.', 'success');
+    } catch (error) {
+        console.error('Error blocking time slot:', error);
+        CustomAlert.show('Error', 'Failed to block time slot. Please try again.', 'error');
+    }
+}
+
+// Admin: List blocked time slots
+async function loadAdminUnavailableTimes() {
+    const list = document.getElementById('adminUnavailableTimesList');
+    if (!list) return;
+    try {
+        const { data: rows, error } = await supabase
+            .from('counselling_unavailable_times')
+            .select('*')
+            .gte('unavailable_date', new Date().toISOString().split('T')[0])
+            .order('unavailable_date', { ascending: true });
+
+        if (error) throw error;
+
+        if (!rows || rows.length === 0) {
+            list.innerHTML = '<p class="no-dates">No blocked time slots.</p>';
+            return;
+        }
+
+        list.innerHTML = rows.map(item => {
+            const d = new Date(item.unavailable_date + 'T00:00:00').toLocaleDateString('en-US', {
+                weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+            });
+            return `
+                <div class="unavailable-date-item">
+                    <span>${d} · ${formatTime(String(item.time_slot).slice(0, 5))}</span>
+                    <button class="btn-remove-date" onclick="removeUnavailableTime('${item.id}')">Remove</button>
+                </div>`;
+        }).join('');
+    } catch (error) {
+        console.error('Error loading blocked times:', error);
+        list.innerHTML = '<p class="no-dates">Could not load blocked times.</p>';
+    }
+}
+
+// Admin: Remove a blocked time slot
+async function removeUnavailableTime(id) {
+    if (!confirm('Unblock this time slot?')) return;
+    try {
+        const { error } = await supabase
+            .from('counselling_unavailable_times')
+            .delete()
+            .eq('id', id);
+        if (error) throw error;
+        await loadAdminUnavailableTimes();
+        CustomAlert.show('Success', 'Time slot unblocked.', 'success');
+    } catch (error) {
+        console.error('Error removing blocked time:', error);
+        CustomAlert.show('Error', 'Failed to remove blocked time. Please try again.', 'error');
+    }
+}
+
 // Admin: Remove unavailable date
 async function removeUnavailableDate(dateId) {
     if (!confirm('Are you sure you want to remove this unavailable date?')) {
@@ -1096,6 +1484,7 @@ async function removeUnavailableDate(dateId) {
 
         await loadUnavailableDates();
         await loadAdminUnavailableDates();
+        await loadAdminUnavailableTimes();
 
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Success', 'Unavailable date removed.', 'success');
@@ -1106,6 +1495,41 @@ async function removeUnavailableDate(dateId) {
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Error', 'Failed to remove unavailable date. Please try again.', 'error');
         }
+    }
+}
+
+// Admin: Audit log viewer
+async function loadAuditLog() {
+    const list = document.getElementById('auditLogList');
+    if (!list) return;
+    list.innerHTML = '<p class="no-dates">Loading…</p>';
+    try {
+        const { data: rows, error } = await supabase
+            .from('counselling_audit_log')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100);
+        if (error) throw error;
+
+        if (!rows || rows.length === 0) {
+            list.innerHTML = '<p class="no-dates">No audit entries yet.</p>';
+            return;
+        }
+
+        list.innerHTML = rows.map(r => `
+            <div class="audit-log-item">
+                <div class="audit-log-head">
+                    <span class="audit-action audit-action--${String(r.action || '').replace(/[^a-z_]/g, '')}">${escapeHtml((r.action || 'event').replace(/_/g, ' '))}</span>
+                    <span class="audit-time">${escapeHtml(new Date(r.created_at).toLocaleString('en-US'))}</span>
+                </div>
+                <div class="audit-log-meta">
+                    <strong>${escapeHtml(r.actor_name || 'System')}</strong>
+                    ${r.details ? ` — ${escapeHtml(r.details)}` : ''}
+                </div>
+            </div>`).join('');
+    } catch (error) {
+        console.error('Audit log load failed:', error);
+        list.innerHTML = '<p class="no-dates">Could not load the audit log. Run SQL/028_counselling_audit_analytics.sql if it does not exist yet.</p>';
     }
 }
 
@@ -1128,6 +1552,46 @@ function switchTab(tab) {
         loadAdminBookings();
     } else if (tab === 'availability') {
         loadAdminUnavailableDates();
+        loadAdminUnavailableTimes();
+    } else if (tab === 'audit') {
+        loadAuditLog();
+    }
+}
+
+// Remind the student once per booking when a session is coming up soon.
+// Uses localStorage so it only pops once per booking per browser.
+async function maybeNotifyUpcomingSessions() {
+    if (isAdmin || !currentUser?.id) return;
+    try {
+        const soon = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+        const { data: sessions } = await supabase
+            .from('counselling_bookings')
+            .select('id, session_date, time_slot, status')
+            .eq('user_id', currentUser.id)
+            .eq('status', 'scheduled');
+
+        const upcoming = (sessions || []).filter(s => {
+            const [h, m] = String(s.time_slot || '0:0').split(':').map(Number);
+            const start = new Date(`${s.session_date}T${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}:00`);
+            return start.getTime() > Date.now() && start.getTime() <= soon.getTime();
+        });
+
+        for (const s of upcoming.slice(0, 1)) {
+            const key = `gcfs_appt_reminded_${s.id}`;
+            if (localStorage.getItem(key)) continue;
+            localStorage.setItem(key, '1');
+            const dateLabel = new Date(s.session_date + 'T00:00:00').toLocaleDateString('en-US', {
+                weekday: 'long', month: 'long', day: 'numeric'
+            });
+            CustomAlert.show(
+                'Upcoming session reminder',
+                `You have a guidance counselling session on ${dateLabel} at ${formatTime(s.time_slot)}. Please go to the Guidance Office (Room 125, Main Building) in person and arrive at least 10 minutes early.`,
+                'info'
+            );
+            break; // one reminder per page load is enough
+        }
+    } catch (e) {
+        console.warn('Upcoming session reminder failed:', e);
     }
 }
 
@@ -1164,6 +1628,89 @@ window.adminRejectBooking = adminRejectBooking;
 window.adminCancelBooking = adminCancelBooking;
 window.adminCompleteBooking = adminCompleteBooking;
 window.cancelSession = cancelSession;
+window.removeUnavailableTime = removeUnavailableTime;
+window.adminDeleteBooking = adminDeleteBooking;
 
 // Initialize when DOM is loaded
 document.addEventListener('DOMContentLoaded', initGuidanceCounselling);
+
+// ─── Styled cancel-reason prompt (replaces native prompt()) ──────────────────
+function promptCancelReason() {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('cancelReasonModal');
+        const input = document.getElementById('cancelReasonInput');
+        if (!modal || !input) { resolve(null); return; }
+
+        input.value = '';
+        modal.classList.add('active');
+        setTimeout(() => input.focus(), 50);
+
+        const cleanup = (value) => {
+            modal.classList.remove('active');
+            confirmBtn.removeEventListener('click', onConfirm);
+            backBtn.removeEventListener('click', onBack);
+            closeBtn?.removeEventListener('click', onBack);
+            resolve(value);
+        };
+        const onConfirm = () => {
+            const v = input.value.trim();
+            if (!v) {
+                input.focus();
+                input.style.borderColor = '#e74c3c';
+                return;
+            }
+            cleanup(v);
+        };
+        const onBack = () => cleanup(null);
+        const confirmBtn = document.getElementById('confirmCancelReasonBtn');
+        const backBtn = document.getElementById('cancelReasonBackBtn');
+        const closeBtn = document.getElementById('closeCancelReasonModal');
+        confirmBtn?.addEventListener('click', onConfirm);
+        backBtn?.addEventListener('click', onBack);
+        closeBtn?.addEventListener('click', onBack);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onConfirm(); }
+        });
+    });
+}
+
+// ─── Styled admin reject-reason prompt ───────────────────────────────────────
+function promptAdminRejectReason() {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('adminRejectModal');
+        const input = document.getElementById('adminRejectReasonInput');
+        if (!modal || !input) { resolve(null); return; }
+
+        input.value = '';
+        input.style.borderColor = '';
+        modal.classList.add('active');
+        setTimeout(() => input.focus(), 50);
+
+        const cleanup = (value) => {
+            modal.classList.remove('active');
+            confirmBtn.removeEventListener('click', onConfirm);
+            backBtn.removeEventListener('click', onBack);
+            closeBtn?.removeEventListener('click', onBack);
+            resolve(value);
+        };
+        const onConfirm = () => {
+            const v = input.value.trim();
+            if (!v) {
+                input.focus();
+                input.style.borderColor = '#e74c3c';
+                return;
+            }
+            cleanup(v);
+        };
+        const onBack = () => cleanup(null);
+        const confirmBtn = document.getElementById('confirmAdminRejectBtn');
+        const backBtn = document.getElementById('adminRejectBackBtn');
+        const closeBtn = document.getElementById('closeAdminRejectModal');
+        confirmBtn?.addEventListener('click', onConfirm);
+        backBtn?.addEventListener('click', onBack);
+        closeBtn?.addEventListener('click', onBack);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onConfirm(); }
+        });
+    });
+}

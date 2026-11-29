@@ -13,6 +13,9 @@ let channels = [];            // [{id, slug, name, description, sort_order}]
 let subscribedChannelIds = new Set();
 let allArticles = [];         // [{..., channel:{name,slug}, author:{...}}]
 let activeChannelSlug = 'all';
+let articleSearchQuery = '';
+let articlePage = 1;
+const ARTICLES_PER_PAGE = 20;
 let rssSources = [];
 
 const ARTICLES_LIMIT = 100;
@@ -54,7 +57,8 @@ async function initCommunity() {
         renderArticles();
 
         if (isAdmin) {
-            document.getElementById('adminPanel').style.display = 'block';
+            const sidebar = document.getElementById('communitySidebar');
+            if (sidebar) sidebar.style.display = '';
             await loadRssSources();
         }
     } catch (error) {
@@ -187,6 +191,7 @@ function renderChannelTabs() {
         tab.addEventListener('click', (e) => {
             if (e.target.closest('.subscribe-btn')) return; // handled separately
             activeChannelSlug = tab.dataset.slug;
+            articlePage = 1;
             renderChannelTabs();
             renderArticles();
         });
@@ -204,16 +209,32 @@ function renderArticles() {
     const list = document.getElementById('articlesList');
     if (!list) return;
 
-    const filtered = activeChannelSlug === 'all'
+    let filtered = activeChannelSlug === 'all'
         ? allArticles
         : allArticles.filter(a => a.channel_slug === activeChannelSlug || channelSlugById(a.channel_id) === activeChannelSlug);
 
+    if (articleSearchQuery) {
+        filtered = filtered.filter(a =>
+            [a.title, a.summary, a.channel_name, a.source_name, a.author_name]
+                .filter(Boolean)
+                .some(v => String(v).toLowerCase().includes(articleSearchQuery))
+        );
+    }
+
     if (!filtered.length) {
         list.innerHTML = '<div class="empty-state">No articles here yet. Check back soon — or share one yourself!</div>';
+        renderCommunityPagination(0, 1);
         return;
     }
 
-    list.innerHTML = filtered.map(a => {
+    // Paginate — 20 articles per page
+    const totalPages = Math.max(1, Math.ceil(filtered.length / ARTICLES_PER_PAGE));
+    if (articlePage > totalPages) articlePage = totalPages;
+    if (articlePage < 1) articlePage = 1;
+    const pageItems = filtered.slice((articlePage - 1) * ARTICLES_PER_PAGE, articlePage * ARTICLES_PER_PAGE);
+    renderCommunityPagination(filtered.length, totalPages);
+
+    list.innerHTML = pageItems.map(a => {
         const canDelete = isAdmin || (currentUser && a.author_id === currentUser.id);
         const img = a.image_url
             ? `<img class="article-image" src="${escapeHtml(a.image_url)}" alt="" loading="lazy" onerror="this.style.display='none'">`
@@ -538,8 +559,33 @@ function setupEventListeners() {
     });
     document.getElementById('shareArticleForm')?.addEventListener('submit', submitArticle);
 
+    document.getElementById('articleSearch')?.addEventListener('input', (e) => {
+        articleSearchQuery = (e.target.value || '').trim().toLowerCase();
+        articlePage = 1;
+        renderArticles();
+    });
+
     document.getElementById('rssSourceForm')?.addEventListener('submit', addRssSource);
     document.getElementById('fetchNowBtn')?.addEventListener('click', fetchNewsNow);
 }
 
 document.addEventListener('DOMContentLoaded', initCommunity);
+
+// ─── Pagination ──────────────────────────────────────────────────────────────
+function renderCommunityPagination(totalItems, totalPages) {
+    const pager = document.getElementById('communityPagination');
+    if (!pager) return;
+    if (totalPages <= 1) { pager.innerHTML = ''; return; }
+    const from = (articlePage - 1) * ARTICLES_PER_PAGE + 1;
+    const to = Math.min(articlePage * ARTICLES_PER_PAGE, totalItems);
+    pager.innerHTML = `
+        <button type="button" class="page-btn" id="articlesPrev" ${articlePage <= 1 ? 'disabled' : ''}>← Prev</button>
+        <span class="page-info">Page ${articlePage} of ${totalPages} · showing ${from}–${to} of ${totalItems}</span>
+        <button type="button" class="page-btn" id="articlesNext" ${articlePage >= totalPages ? 'disabled' : ''}>Next →</button>`;
+    pager.querySelector('#articlesPrev')?.addEventListener('click', () => {
+        if (articlePage > 1) { articlePage--; renderArticles(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    });
+    pager.querySelector('#articlesNext')?.addEventListener('click', () => {
+        if (articlePage < totalPages) { articlePage++; renderArticles(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    });
+}

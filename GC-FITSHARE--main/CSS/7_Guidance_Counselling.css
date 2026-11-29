@@ -1180,3 +1180,159 @@ body.dark-mode {
   }
   .main-content > .top-bar .top-bar-spacer { display: none; }
 }
+
+/* Cancellation policy notes */
+.cancellation-usage-note {
+    font-size: 13px;
+    color: var(--text-secondary, #636e72);
+    background: var(--light-bg, #f8f9fa);
+    border: 1px solid var(--border-color, #e6e9ee);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 0 0 14px;
+}
+.arrive-early-note {
+    font-size: 12px;
+    color: #0984e3;
+    margin: 4px 0 0;
+}
+
+/* ─── Analytics & audit log ─────────────────────────────────────────────── */
+.analytics-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+    margin: 16px 0;
+}
+.analytics-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 16px 10px;
+    border-radius: 12px;
+    background: var(--light-bg, #f8f9fa);
+    border: 1px solid var(--border-color, #e6e9ee);
+}
+.analytics-num {
+    font-size: 22px;
+    font-weight: 700;
+    color: #126b65;
+}
+.analytics-label {
+    font-size: 11px;
+    color: var(--text-secondary, #636e72);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    text-align: center;
+}
+.analytics-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-top: 8px;
+}
+.analytics-table th,
+.analytics-table td {
+    padding: 9px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color, #e6e9ee);
+}
+.analytics-table th {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--text-secondary, #636e72);
+}
+.analytics-table tr:hover td {
+    background: var(--light-bg, #f8f9fa);
+}
+.audit-log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+.audit-log-item {
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--light-bg, #f8f9fa);
+    border: 1px solid var(--border-color, #e6e9ee);
+}
+.audit-log-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.audit-action {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #e8f6f5;
+    color: #126b65;
+}
+.audit-action--booking_approved { background: #e6f9ee; color: #1e8449; }
+.audit-action--booking_rejected,
+.audit-action--booking_cancelled,
+.audit-action--booking_cancelled_admin,
+.audit-action--booking_deleted { background: #fdecea; color: #c0392b; }
+.audit-action--booking_completed { background: #e8f0fe; color: #2d5fb8; }
+.audit-time {
+    font-size: 11px;
+    color: #636e72;
+}
+.audit-log-meta {
+    font-size: 13px;
+    color: var(--text-secondary, #555);
+    margin-top: 6px;
+}
+
+/* One-active-booking notice */
+.active-booking-notice {
+    background: #fdf3e3;
+    border: 1px solid #f0d9a8;
+    border-left: 4px solid #e67e22;
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    color: #7d5a1e;
+}
+.active-booking-notice strong { color: #8a5a12; }
+.active-booking-notice p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; }
+
+/* ─── Cancel reason modal ──────────────────────────────────────────────────── */
+.cancel-reason-modal .modal-body label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary, #263238);
+    margin-bottom: 6px;
+}
+.cancel-reason-modal textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color, #dfe6e9);
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--text-primary, #263238);
+    background: var(--card-bg, #fff);
+    resize: vertical;
+    box-sizing: border-box;
+}
+.cancel-reason-modal textarea:focus {
+    outline: none;
+    border-color: var(--primary-color, #1dd1a1);
+    box-shadow: 0 0 0 3px rgba(29,209,161,0.12);
+}
+.cancel-reason-note {
+    font-size: 13px;
+    color: var(--text-secondary, #7a8b8a);
+    margin: 0 0 14px;
+    line-height: 1.5;
+}

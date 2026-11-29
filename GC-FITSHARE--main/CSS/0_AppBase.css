@@ -2,7 +2,7 @@
  * 0_AppBase.css — GLOBAL BASELINE (load first on every HTML page)
  * Text size tuning, horizontal clip, responsive media, reduced motion.
  * Page layout and components live in 1_…6_*.css files. 
- */
+ */ 
 
 html { 
     -webkit-text-size-adjust: 100%;
@@ -178,3 +178,128 @@ img, video, iframe, input, select, textarea, button { max-width: 100%; }
   background: radial-gradient(circle at 26px 10px, #fff 0 6px, transparent 6.5px), #05695f;
 }
 #darkModeToggle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.directory-avatar {
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: linear-gradient(135deg, #1dd1a1, #0984e3);
+    color: white;
+    font-size: 13px;
+    font-weight: 700;
+}
+.directory-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.directory-user-button:has(.directory-avatar) { display: flex; align-items: center; gap: 10px; }
+
+/* ─── Global page transitions ────────────────────────────────────────────── */
+@keyframes gcfsPageIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+body {
+    animation: gcfsPageIn 0.32s ease-out both;
+}
+body.gcfs-fade-out {
+    opacity: 0;
+    transition: opacity 0.22s ease;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    body { animation: none; }
+    body.gcfs-fade-out { transition: none; }
+}
+
+/* ─── Global notification toasts (0_Footer.js) ────────────────────────────── */
+#gcfsToastWrap {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 10060;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 340px;
+    pointer-events: none;
+}
+.gcfs-toast {
+    pointer-events: auto;
+    background: #1e1f22;
+    border: 1px solid #3f4147;
+    border-left: 3px solid #5865f2;
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    color: #dbdee1;
+    padding: 12px 14px;
+    cursor: pointer;
+    animation: gcfsToastIn 0.3s ease;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.gcfs-toast-hide { opacity: 0; transform: translateX(20px); }
+.gcfs-toast-title { font-size: 13px; font-weight: 700; color: #fff; }
+.gcfs-toast-msg {
+    font-size: 12px;
+    color: #b5bac1;
+    margin-top: 3px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+@keyframes gcfsToastIn {
+    from { opacity: 0; transform: translateX(30px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .gcfs-toast { animation: none; }
+}
+
+/* Global utility — many components toggle .hidden */
+.hidden { display: none !important; }
+:where(.comment-thread) { position: relative; }
+.comment-actions {
+    display: flex; align-items: center; gap: 12px; margin-top: 12px; padding-top: 12px;
+    border-top: 1px solid var(--border-color, #dfe6e9);
+}
+.comment-actions .btn-reply {
+    padding: 4px 8px; border: 0; background: transparent; color: var(--secondary-color, #0984e3);
+    font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.comment-actions .btn-reply:hover { color: var(--primary-color, #1dd1a1); text-decoration: underline; }
+.comment-menu-wrap { position: relative; margin-left: auto; }
+.comment-menu-toggle {
+    display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+    padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary, #636e72);
+    cursor: pointer; touch-action: manipulation;
+}
+.comment-menu-toggle:hover, .comment-menu-toggle[aria-expanded="true"] { color: var(--primary-color, #1dd1a1); background: rgba(29, 209, 161, .1); }
+.comment-action-menu {
+    position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; min-width: 176px; padding: 6px;
+    border: 1px solid var(--border-color, #dfe6e9); border-radius: 10px; background: var(--card-bg, #fff);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+.comment-action-menu[hidden] { display: none; }
+.comment-action-menu.opens-up { top: auto; bottom: calc(100% + 4px); }
+.comment-action-menu button {
+    display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 7px; background: transparent;
+    color: var(--text-primary, #2d3436); text-align: left; font: inherit; font-size: 13px; cursor: pointer;
+}
+.comment-action-menu button:hover { background: rgba(29, 209, 161, .1); }
+.comment-action-menu .comment-delete-action { color: #d63031; }
+body.dark-mode .comment-action-menu .comment-delete-action { color: #ff7675; }
+.gcfs-comment-report-modal { z-index: 1100; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.gcfs-comment-report-modal.active { display: flex; }
+.gcfs-comment-report-modal.hidden { display: none; }
+.gcfs-comment-report-modal .modal-content { width: min(100%, 520px); max-height: min(88dvh, 720px); overflow: auto; }
+.gcfs-comment-report-modal label { display: block; margin: 0 0 8px; color: var(--text-primary, #2d3436); font-weight: 600; }
+.gcfs-comment-report-modal select, .gcfs-comment-report-modal textarea {
+    display: block; width: 100%; margin: 0 0 12px; padding: 12px; border: 1px solid var(--border-color);
+    border-radius: 8px; background: var(--card-bg, #fff); color: var(--text-primary, #2d3436); font: inherit;
+}
+.gcfs-comment-report-modal textarea { min-height: 100px; resize: vertical; }
+@media (pointer: coarse) {
+    .comment-thread { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; }
+}

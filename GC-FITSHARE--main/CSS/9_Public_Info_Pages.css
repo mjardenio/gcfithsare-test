@@ -1,6 +1,6 @@
 body.public-info-page {
     align-items: stretch;
-    min-height: 100vh;
+    min-height: 100vh; 
 }
 
 .public-info-page .container {
@@ -71,6 +71,15 @@ body.public-info-page {
     color: #263238;
     padding: 34px 38px;
     margin-bottom: 30px;
+}
+
+.terms-content h3 {
+    margin: 32px 0 6px;
+    padding-top: 18px;
+    border-top: 2px solid #e0e6e6;
+    color: #0d4f4a;
+    font-size: 20px;
+    line-height: 1.4;
 }
 
 .terms-content h4 {

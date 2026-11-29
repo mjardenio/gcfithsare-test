@@ -5,7 +5,7 @@
     --dark-bg: #2d3436;
     --light-bg: #f5f6fa; 
     --card-bg: #ffffff;  
-    --text-primary: #2d3436;
+    --text-primary: #2d3436; 
     --text-secondary: #636e72;
     --border-color: #dfe6e9;
     --shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -400,7 +400,7 @@ body.dark-mode .top-bar {
     z-index: 1;
 }
 
-.profile-picture-photo {
+.profile-picture-stack > .profile-picture-photo {
     position: absolute;
     left: 0;
     top: 0;
@@ -414,6 +414,7 @@ body.dark-mode .top-bar {
     z-index: 1;
 }
 
+.profile-picture-initials-fallback.hidden,
 .profile-picture-photo.hidden {
     display: none !important;
 }
@@ -636,6 +637,7 @@ body.dark-mode .report-user-select:focus {
 
 .edit-picture-btn {
     position: absolute;
+    z-index: 2;
     bottom: 10px;
     right: 10px;
     width: 50px;

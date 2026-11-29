@@ -9,7 +9,7 @@
     --shadow: 0 2px 8px rgba(0, 0, 0, 0.1); 
     --transition: all 0.3s ease;
 }
-
+ 
 body.dark-mode {
     --light-bg: #0d0d0d;
     --card-bg: #1a1a1a;
@@ -1095,6 +1095,19 @@ textarea.expert-decision-note:focus {
     color: var(--text-primary);
 }
 
+.expert-revocation-entry {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));
+}
+
+.expert-revocation-entry:last-child {
+    border-bottom: none;
+}
+
+.expert-revocation-entry small {
+    color: var(--text-secondary, #666);
+}
+
 @media (max-width: 1024px) {
     .top-bar { left: 0; }
     .stats-grid { grid-template-columns: 1fr; }
@@ -1677,3 +1690,118 @@ textarea.expert-decision-note:focus {
 #moderationConfirm form { display: grid; gap: 12px; }
 #moderationReason { resize: vertical; width: 100%; box-sizing: border-box; }
 #moderationConfirm .review-buttons { justify-content: flex-end; }
+
+/* ─── Counselling analytics tool ────────────────────────────────────────── */
+.ca-range-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin: 14px 0 6px;
+}
+.ca-range-row label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #555);
+}
+.ca-range-row input[type="date"] {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color, #dfe6e9);
+    border-radius: 8px;
+    font-size: 13px;
+    background: #fff;
+    color: var(--text-primary);
+}
+.ca-range-row .btn-primary {
+    padding: 9px 18px;
+}
+.ca-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+    margin: 14px 0 18px;
+}
+.ca-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 14px 10px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #f0faf9, #e8f4f8);
+    border: 1px solid #cfe8e4;
+}
+.ca-num {
+    font-size: 22px;
+    font-weight: 700;
+    color: #0d6e66;
+}
+.ca-num.ca-range { font-size: 15px; }
+.ca-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #5d7a78;
+}
+.ca-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-color, #e0e6e6);
+    border-radius: 12px;
+}
+.ca-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    min-width: 640px;
+}
+.ca-table thead th {
+    position: sticky;
+    top: 0;
+    background: #0d6e66;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    text-align: left;
+    padding: 11px 12px;
+    white-space: nowrap;
+}
+.ca-table tbody td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #eef2f2;
+    color: var(--text-primary, #263238);
+    vertical-align: middle;
+}
+.ca-table tbody tr:nth-child(even) td { background: #f7faf9; }
+.ca-table tbody tr:hover td { background: #e9f4f2; }
+.ca-table tfoot td {
+    padding: 11px 12px;
+    background: #e3efee;
+    border-top: 2px solid #0d6e66;
+    font-weight: 600;
+}
+.ca-th-rank, .ca-rank { width: 40px; text-align: center; color: #7a8b8a; }
+.ca-num-col { text-align: right; font-variant-numeric: tabular-nums; }
+.ca-course strong { color: #0d4f4a; }
+.ca-statuses { white-space: nowrap; font-size: 12px; color: #5d6d6b; }
+.ca-statuses .ca-pill { margin-right: 2px; }
+.ca-pill {
+    display: inline-block;
+    min-width: 22px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    margin-right: 4px;
+}
+.ca-pill--scheduled { background: #dff3ec; color: #1e7d4f; }
+.ca-pill--pending { background: #fdf0d5; color: #9a6b00; }
+.ca-pill--completed { background: #e2ecfd; color: #2d5fb8; }
+.ca-pill--cancelled, .ca-pill--rejected { background: #fbe4e0; color: #c0392b; }
+.ca-pill--zero { background: #eef1f1; color: #9aa7a6; }

@@ -1,20 +1,39 @@
 // ─── AI API Keys ─────────────────────────────────────────────────────────────
-// Replace these with your actual keys
-// WARNING: In production, move these to a backend/edge function
+// ⚠️  NOTHING reads this file anymore — all AI calls run inside the
+//     Supabase Edge Function `moderate-content`.
+//
+//     Real keys belong in: Dashboard → Edge Functions → Secrets
+//       GEMINI_API_KEY, GROQ_API_KEY, OPENAI_API_KEY, MISTRAL_API_KEY
+//
+//     Pasting a real key here does TWO bad things:
+//       1. It ships to every visitor's browser = public leak.
+//       2. It changes nothing — no code reads these values.
+//
+//     Placeholders below are for reference only.
 const AI_CONFIG = {
     gemini: {
-        key:      'AIzaSyDOFtd6NVpxzR9JjdfzoMq7k1mWpnzTF-A',
+        key:      'AQ.Ab8RN6IkJmEZxdVu8rAvEpxuBZAyo-L2w63ymkULhXUeqhrGxQ',
         model:    'gemini-3.5-flash-lite',
         endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
     },
+    groq: {
+        key:      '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',
+        model:    'llama-3.3-70b-versatile',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions'
+    },
     mistral: {
-        key:      'QQJaie5IkGPe802MqZyO9bF5DGnSFHXu',
-        model:    'codestral-latest', // Best for your VS Code project
+        key:      'mstrl_JEZaPi68knAWRaup5fixslpbQUSI5Df0_2m48Iv',
+        model:    'codestral-latest',
         endpoint: 'https://api.mistral.ai/v1/chat/completions'
     },
     openai: {
-        key:      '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',
+        key:      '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',
         model:    'gpt-4o-mini',
         endpoint: 'https://api.openai.com/v1/chat/completions'
+    },
+    pollinations: {
+        key:      'sk_ABhobmVWkhuYADKLMRXygiJWcO39SK8H', 
+        model:    'openai',
+        endpoint: 'https://text.pollinations.ai/'
     }
 };

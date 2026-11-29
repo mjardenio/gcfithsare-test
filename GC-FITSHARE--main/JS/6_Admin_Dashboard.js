@@ -6,7 +6,7 @@
  * PURPOSE
  *   Gate access via public.admins + users.is_admin; expert applications;   
  *   user-reported flags; AI moderation summary; suspend/ban; revoke expert.
- *
+ * 
  * DEPENDS ON
  *   0_Utilities.js, 0_Footer.js, Supabase CDN; HTML gate #adminAccessGate.
  *
@@ -151,21 +151,33 @@ async function openFlagReviewModal(flagId) {
     const modal = document.getElementById('flaggedReviewModal');
     if (modal) modal.classList.remove('hidden');
 
-    const { data: post, error: postErr } = await supabase
+    const isCommentReport = row.content_type === 'comment' && !!row.comment_id;
+    const { data: parentPost, error: postErr } = await supabase
         .from('posts')
         .select('id, title, body, image_url, hashtags, category, user_id, created_at')
         .eq('id', row.post_id)
         .maybeSingle();
 
-    if (postErr || !post) {
+    let comment = null;
+    let commentErr = null;
+    if (isCommentReport) {
+        const result = await supabase.from('comments').select('id,body,user_id').eq('id', row.comment_id).maybeSingle();
+        comment = result.data;
+        commentErr = result.error;
+    }
+    const post = isCommentReport && comment
+        ? { ...(parentPost || {}), id: row.post_id, user_id: comment.user_id || row.reported_user_id, title: 'Reported comment', body: comment.body || '' }
+        : parentPost;
+
+    if ((postErr && !isCommentReport) || (!post && !isCommentReport) || (isCommentReport && !comment)) {
         flagReviewContext = { row, post: null, author: null };
         document.getElementById('flaggedReviewHeading').textContent = 'Review flag (post missing)';
         document.getElementById('flaggedReviewMeta').textContent =
             `Flag id: ${row.id} • Reported: ${formatDate(row.created_at)} • Current: ${row.status || 'pending'}`;
         document.getElementById('flaggedReviewPostTitle').textContent = '—';
-        document.getElementById('flaggedReviewCategory').textContent = postErr
-            ? `Could not load post: ${postErr.message}`
-            : 'This post may have been deleted. You can still update flag status.';
+        document.getElementById('flaggedReviewCategory').textContent = isCommentReport
+            ? 'This comment may have been deleted. You can still update flag status.'
+            : (postErr ? `Could not load post: ${postErr.message}` : 'This post may have been deleted. You can still update flag status.');
         document.getElementById('flaggedReviewPostBody').textContent = '';
         document.getElementById('flaggedReviewImageWrap')?.classList.add('hidden');
         document.getElementById('flaggedReviewHashtags').style.display = 'none';
@@ -186,7 +198,7 @@ async function openFlagReviewModal(flagId) {
         return;
     }
 
-    document.getElementById('deletePostAdminBtn').disabled = false;
+    document.getElementById('deletePostAdminBtn').disabled = isCommentReport;
     document.getElementById('suspendUserBtn').disabled = false;
     document.getElementById('banUserBtn').disabled = false;
     document.getElementById('liftSuspensionBtn').disabled = false;
@@ -205,16 +217,22 @@ async function openFlagReviewModal(flagId) {
     const isAi = String(row.flagged_by || '').toLowerCase().includes('ai');
     const heading = document.getElementById('flaggedReviewHeading');
     if (heading) {
-        heading.textContent = isAi ? 'Review AI-flagged post' : 'Review user-reported post';
+        heading.textContent = isCommentReport
+            ? 'Review user-reported comment'
+            : (isAi ? 'Review AI-flagged post' : 'Review user-reported post');
     }
 
     document.getElementById('flaggedReviewMeta').textContent =
         `Flag id: ${row.id} • Reported: ${formatDate(row.created_at)} • By: ${reporterLabel} • Current: ${row.status || 'pending'}`;
 
-    document.getElementById('flaggedReviewPostTitle').textContent = post.title || 'Untitled';
+    document.getElementById('flaggedReviewPostTitle').textContent = isCommentReport
+        ? `Comment on: ${parentPost?.title || 'Post'}`
+        : (post.title || 'Untitled');
     const catEl = document.getElementById('flaggedReviewCategory');
     if (catEl) {
-        const bits = [post.category, post.created_at ? `Posted ${formatDate(post.created_at)}` : ''].filter(Boolean);
+        const bits = isCommentReport
+            ? ['Reported comment', `Post id: ${row.post_id}`]
+            : [post.category, post.created_at ? `Posted ${formatDate(post.created_at)}` : ''].filter(Boolean);
         catEl.textContent = bits.join(' · ');
     }
 
@@ -225,7 +243,7 @@ async function openFlagReviewModal(flagId) {
 
     const imgWrap = document.getElementById('flaggedReviewImageWrap');
     const img = document.getElementById('flaggedReviewImage');
-    if (post.image_url && img && imgWrap) {
+    if (!isCommentReport && post.image_url && img && imgWrap) {
         img.src = post.image_url;
         img.alt = 'Post image';
         imgWrap.classList.remove('hidden');
@@ -235,8 +253,8 @@ async function openFlagReviewModal(flagId) {
 
     const ht = document.getElementById('flaggedReviewHashtags');
     if (ht) {
-        ht.textContent = post.hashtags ? String(post.hashtags).trim() : '';
-        ht.style.display = post.hashtags ? 'block' : 'none';
+        ht.textContent = !isCommentReport && post.hashtags ? String(post.hashtags).trim() : '';
+        ht.style.display = !isCommentReport && post.hashtags ? 'block' : 'none';
     }
 
     const authorLine = author
@@ -650,6 +668,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         initActivityControls();
         initStudentControls();
         initAdminExports();
+        setupCounsellingAnalyticsModal();
         hideAdminAccessGate();
         applyAdminMobileSidebarDefaults();
         window.addEventListener('resize', syncAdminSidebarDesktopBreakpoint);
@@ -707,8 +726,8 @@ async function ensureAdminAccess() {
 // ─── Expert application queue: list UI ───────────────────────────────────────
 
 function expertWhyText(row) {
-    const v = row.field_of_expertise
-        ?? row.why_apply
+    const v = row.why_apply
+        ?? row.field_of_expertise
         ?? row.motivation
         ?? row.reason
         ?? row.apply_reason
@@ -825,7 +844,8 @@ const toolModalMap = {
     'expert-history': 'expertHistoryModal',
     'reports': 'reportsModal',
     'reported-accounts': 'reportedAccountsModal',
-    'ai-blocks': 'aiBlocksModal'
+    'ai-blocks': 'aiBlocksModal',
+    'counselling-analytics': 'counsellingAnalyticsModal'
 };
 function initUserDirectory() {
   const card = document.querySelector('[data-tool="total-users"]');
@@ -865,6 +885,7 @@ function initUserDirectory() {
       button.setAttribute('aria-haspopup', 'dialog');
       const roleLabel = user.is_admin ? 'Admin' : (user.is_expert ? 'Verified Expert' : 'Student');
       button.textContent = username ? `${name} (@${username}) • ${roleLabel}` : `${name} • ${roleLabel}`;
+      button.prepend(createDirectoryAvatar(user));
 
             button.addEventListener('click', () => {
         const dialog = document.getElementById('directoryProfileDialog');
@@ -906,7 +927,7 @@ function initUserDirectory() {
         if (admList) admList.forEach(a => { if (a.user_id) adminIds.add(a.user_id); });
       } catch (_) {}
 
-      const users = await analyticsProfiles('id,full_name,username,course,is_expert,is_admin');
+      const users = await analyticsProfiles('id,full_name,username,course,avatar_url,is_expert,is_admin');
       for (const u of users) u.is_admin = !!u.is_admin || adminIds.has(u.id);
       profiles = users.sort((a, b) =>
         (a.full_name || a.username || '').localeCompare(b.full_name || b.username || '')
@@ -1509,7 +1530,7 @@ function closeActiveExpertDetailModal() {
     document.getElementById('activeExpertDetailModal')?.classList.add('hidden');
 }
 
-function openActiveExpertDetailModal(userId) {
+async function openActiveExpertDetailModal(userId) {
     const u = approvedExpertsById.get(userId);
     if (!u) {
         showAppAlert('Experts', 'Could not load this expert. Refresh the dashboard.', 'info');
@@ -1555,6 +1576,43 @@ function openActiveExpertDetailModal(userId) {
         if (credEl) credEl.textContent = '';
     }
 
+    // Revocation history (audit log from SQL/023 — hidden if table/RPC not installed)
+    const revWrap = document.getElementById('activeExpertDetailRevocations');
+    const revList = document.getElementById('activeExpertRevocationsList');
+    if (revWrap && revList) {
+        revWrap.classList.add('hidden');
+        revList.innerHTML = '';
+        try {
+            const { data: revs, error: revErr } = await supabase
+                .from('expert_revocations')
+                .select('reason, created_at, revoked_by')
+                .eq('user_id', userId)
+                .order('created_at', { ascending: false })
+                .limit(10);
+            if (!revErr && Array.isArray(revs) && revs.length) {
+                const revokerIds = [...new Set(revs.map((r) => r.revoked_by).filter(Boolean))];
+                const nameMap = {};
+                if (revokerIds.length) {
+                    const { data: revokers } = await supabase
+                        .from('users')
+                        .select('id, full_name, username')
+                        .in('id', revokerIds);
+                    (revokers || []).forEach((ru) => {
+                        nameMap[ru.id] = ru.full_name || ru.username || 'Admin';
+                    });
+                }
+                revList.innerHTML = revs.map((r) => {
+                    const who = r.revoked_by ? (nameMap[r.revoked_by] || 'Admin') : 'Admin';
+                    const when = r.created_at ? new Date(r.created_at).toLocaleString() : '';
+                    return `<div class="expert-revocation-entry"><strong>${escapeHtml(who)}</strong> — ${escapeHtml(r.reason || 'No reason recorded')} <small>(${escapeHtml(when)})</small></div>`;
+                }).join('');
+                revWrap.classList.remove('hidden');
+            }
+        } catch (_) {
+            /* audit table may not exist yet — section stays hidden */
+        }
+    }
+
     document.getElementById('activeExpertDetailModal')?.classList.remove('hidden');
 }
 
@@ -1578,7 +1636,7 @@ async function openRevokeExpertModal(userId) {
     if (!u) {
         const { data, error } = await supabase
             .from('users')
-            .select('id, full_name, username, email, course')
+            .select('id, full_name, username, email, course, expert_title')
             .eq('id', userId)
             .maybeSingle();
         if (error || !data) {
@@ -1592,7 +1650,9 @@ async function openRevokeExpertModal(userId) {
     const intro = document.getElementById('revokeExpertIntro');
     const ta = document.getElementById('revokeExpertReason');
     if (intro) {
-        intro.innerHTML = `You are removing wellness expert status from <strong>${escapeHtml(u.full_name || u.username || 'this user')}</strong>.`;
+        const titleBit = u.expert_title ? ` — <em>${escapeHtml(u.expert_title)}</em>` : '';
+        intro.innerHTML = `You are removing wellness expert status from <strong>${escapeHtml(u.full_name || u.username || 'this user')}</strong>${titleBit}. `
+            + 'They will lose expert privileges immediately, endorsements and badges they granted are removed, and the decision is recorded in the revocation log.';
     }
     if (ta) ta.value = '';
     document.getElementById('revokeExpertModal')?.classList.remove('hidden');
@@ -1642,7 +1702,7 @@ function setupRevokeExpertModalEvents() {
         try {
             // Preferred path: SECURITY DEFINER RPC (needs SQL/013_admin_expert_rpc.sql).
             // It verifies admin server-side and bypasses users-table RLS entirely.
-            let { error: rpcErr } = await supabase.rpc('gcfs_admin_revoke_expert', { p_user_id: uid });
+            let { error: rpcErr } = await supabase.rpc('gcfs_admin_revoke_expert', { p_user_id: uid, p_reason: reasonRaw });
             const rpcMissing = rpcErr && /function|routine|does not exist|schema cache/i.test(String(rpcErr.message || ''));
 
             if (rpcErr && !rpcMissing) {
@@ -2104,7 +2164,7 @@ async function loadFlaggedContent() {
     try {
         const { data, error } = await supabase
             .from('flagged_content')
-            .select('id, post_id, flagged_by, reason, status, created_at')
+            .select('id, post_id, comment_id, reported_user_id, content_type, flagged_by, reason, status, created_at')
             .order('created_at', { ascending: false })
             .limit(100);
         if (error) throw error;
@@ -2138,7 +2198,9 @@ async function renderFlaggedSection(rows, targetId) {
     rows.forEach((r) => flaggedRowsById.set(r.id, r));
 
     const postIds = [...new Set(rows.map((r) => r.post_id).filter(Boolean))];
+    const commentIds = [...new Set(rows.filter((r) => r.content_type === 'comment').map((r) => r.comment_id).filter(Boolean))];
     let postMap = {};
+    let commentMap = {};
     if (postIds.length) {
         const { data: posts } = await supabase
             .from('posts')
@@ -2146,18 +2208,189 @@ async function renderFlaggedSection(rows, targetId) {
             .in('id', postIds);
         (posts || []).forEach((p) => { postMap[p.id] = p; });
     }
+    if (commentIds.length) {
+        const { data: comments } = await supabase.from('comments').select('id,body').in('id', commentIds);
+        (comments || []).forEach((c) => { commentMap[c.id] = c; });
+    }
 
     container.innerHTML = rows.map((row) => {
         const post = postMap[row.post_id] || {};
+        const isComment = row.content_type === 'comment';
+        const snippet = isComment ? (commentMap[row.comment_id]?.body || 'Comment unavailable') : ((post.body || '').slice(0, 180) || 'No body text');
         return `
             <article class="row">
-                <p class="row-title">${escapeHtml(post.title || 'Untitled Post')}</p>
+                <p class="row-title">${escapeHtml(isComment ? `Comment on ${post.title || 'post'}` : (post.title || 'Untitled Post'))}</p>
                 <p class="row-meta flag-status-row"><span class="flag-status-prefix">Status:</span> ${formatFlagStatusBadge(row.status)} <span class="flag-meta-sep">•</span> <span class="flag-flagged-at">Flagged: ${escapeHtml(formatDate(row.created_at))}</span></p>
                 <p class="row-text"><strong>Reason:</strong> ${escapeHtml(row.reason || 'No reason provided')}</p>
-                <p class="row-text"><strong>Snippet:</strong> ${escapeHtml((post.body || '').slice(0, 180) || 'No body text')}</p>
+                <p class="row-text"><strong>${isComment ? 'Comment' : 'Snippet'}:</strong> ${escapeHtml(snippet.slice(0, 180))}</p>
                 <div class="row-actions">
-                    <button type="button" class="btn-review-flag" data-flag-id="${row.id}">Review full post &amp; moderate</button>
+                    <button type="button" class="btn-review-flag" data-flag-id="${row.id}">${isComment ? 'Review comment &amp; moderate' : 'Review full post &amp; moderate'}</button>
                 </div>
             </article>`;
     }).join('');
+}
+
+// ─── Counselling booking analytics tool ─────────────────────────────────────
+// Date range of the last generated report — also used by CSV/PDF export
+// (see collectToolReport('counselling-analytics') in 6_Admin_Reports.js).
+let gcfsCounsellingAnalyticsRange = null;
+
+function counsellingAnalyticsDefaultRange() {
+    const end = new Date();
+    const start = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const iso = d => d.toLocaleDateString('en-CA');
+    return { start: iso(start), end: iso(end) };
+}
+
+// Fetch bookings in [start,end] and aggregate per student course.
+// Shared by the modal renderer and the CSV/PDF export path.
+async function collectCounsellingAnalytics(start, end) {
+    const bookings = await analyticsRows(
+        'counselling_bookings',
+        'id,user_id,session_date,time_slot,status,topic,user:users!counselling_bookings_user_id_fkey(course,full_name,username)',
+        q => q.gte('session_date', start).lte('session_date', end)
+    );
+
+    const total = bookings.length;
+    const studentIds = new Set(bookings.map(b => b.user_id).filter(Boolean));
+
+    const byCourse = new Map();
+    bookings.forEach(b => {
+        const course = String(b.user?.course || '').trim() || 'Course not set';
+        if (!byCourse.has(course)) {
+            byCourse.set(course, {
+                course, total: 0, students: new Set(),
+                scheduled: 0, pending: 0, completed: 0, cancelled: 0, rejected: 0
+            });
+        }
+        const g = byCourse.get(course);
+        g.total++;
+        if (b.user_id) g.students.add(b.user_id);
+        const st = b.status || 'scheduled';
+        if (g[st] !== undefined) g[st]++;
+    });
+
+    const groups = [...byCourse.values()].sort((a, b) => b.total - a.total);
+    return { total, uniqueStudents: studentIds.size, courseCount: groups.length, groups };
+}
+
+function counsellingAnalyticsRows(data) {
+    return data.groups.map(g => [
+        g.course, g.total, g.students.size,
+        g.scheduled, g.pending, g.completed, g.cancelled, g.rejected
+    ]);
+}
+
+const COUNSELLING_ANALYTICS_HEADERS = [
+    'Course / Department', 'Bookings', 'Students',
+    'Scheduled', 'Pending', 'Completed', 'Cancelled', 'Rejected'
+];
+
+function renderCounsellingAnalytics(data, start, end) {
+    const summaryEl = document.getElementById('caSummary');
+    const resultsEl = document.getElementById('caResults');
+    if (!summaryEl || !resultsEl) return;
+
+    const fmt = d => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    summaryEl.innerHTML = `
+        <div class="ca-cards">
+            <div class="ca-card"><span class="ca-num">${data.total}</span><span class="ca-label">Total bookings</span></div>
+            <div class="ca-card"><span class="ca-num">${data.uniqueStudents}</span><span class="ca-label">Unique students</span></div>
+            <div class="ca-card"><span class="ca-num">${data.courseCount}</span><span class="ca-label">Courses</span></div>
+            <div class="ca-card"><span class="ca-num ca-range">${fmt(start)} – ${fmt(end)}</span><span class="ca-label">Date range</span></div>
+        </div>`;
+
+    if (!data.groups.length) {
+        resultsEl.innerHTML = '<p class="row-meta">No bookings found in that date range.</p>';
+        return;
+    }
+
+    const statusPill = (n, cls) => n > 0 ? `<span class="ca-pill ca-pill--${cls}">${n}</span>` : '<span class="ca-pill ca-pill--zero">0</span>';
+    const totals = data.groups.reduce((t, g) => ({
+        total: t.total + g.total,
+        scheduled: t.scheduled + g.scheduled,
+        pending: t.pending + g.pending,
+        completed: t.completed + g.completed,
+        cancelled: t.cancelled + g.cancelled,
+        rejected: t.rejected + g.rejected
+    }), { total: 0, scheduled: 0, pending: 0, completed: 0, cancelled: 0, rejected: 0 });
+
+    resultsEl.innerHTML = `
+        <div class="ca-table-wrap">
+            <table class="ca-table">
+                <thead>
+                    <tr>
+                        <th class="ca-th-rank">#</th>
+                        <th>Course / Department</th>
+                        <th class="ca-num-col">Bookings</th>
+                        <th class="ca-num-col">Students</th>
+                        <th>Status breakdown</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${data.groups.map((g, i) => `
+                        <tr>
+                            <td class="ca-rank">${i + 1}</td>
+                            <td class="ca-course"><strong>${escapeHtml(g.course)}</strong></td>
+                            <td class="ca-num-col"><strong>${g.total}</strong></td>
+                            <td class="ca-num-col">${g.students.size}</td>
+                            <td class="ca-statuses">
+                                ${statusPill(g.scheduled, 'scheduled')} Scheduled
+                                ${statusPill(g.pending, 'pending')} Pending
+                                ${statusPill(g.completed, 'completed')} Done
+                                ${statusPill(g.cancelled, 'cancelled')} Cancelled
+                                ${statusPill(g.rejected, 'rejected')} Rejected
+                            </td>
+                        </tr>`).join('')}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="2"><strong>Total</strong></td>
+                        <td class="ca-num-col"><strong>${totals.total}</strong></td>
+                        <td class="ca-num-col"><strong>${data.uniqueStudents}</strong></td>
+                        <td class="ca-statuses">
+                            ${statusPill(totals.scheduled, 'scheduled')} ${statusPill(totals.pending, 'pending')} ${statusPill(totals.completed, 'completed')} ${statusPill(totals.cancelled, 'cancelled')} ${statusPill(totals.rejected, 'rejected')}
+                        </td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>`;
+}
+
+async function generateCounsellingAnalytics() {
+    const startEl = document.getElementById('caStartDate');
+    const endEl = document.getElementById('caEndDate');
+    const resultsEl = document.getElementById('caResults');
+    const summaryEl = document.getElementById('caSummary');
+    if (!startEl || !endEl || !resultsEl) return;
+
+    const def = counsellingAnalyticsDefaultRange();
+    const start = startEl.value || def.start;
+    const end = endEl.value || def.end;
+    if (start > end) {
+        showAppAlert('Invalid range', 'The start date must be before the end date.', 'warning');
+        return;
+    }
+
+    gcfsCounsellingAnalyticsRange = { start, end };
+    if (resultsEl) resultsEl.innerHTML = '<p class="row-meta">Compiling report…</p>';
+    if (summaryEl) summaryEl.innerHTML = '';
+
+    try {
+        const data = await collectCounsellingAnalytics(start, end);
+        renderCounsellingAnalytics(data, start, end);
+    } catch (error) {
+        console.error('Counselling analytics failed:', error);
+        if (resultsEl) resultsEl.innerHTML = '<p class="row-meta">Failed to compile the report. Please try again.</p>';
+    }
+}
+
+function setupCounsellingAnalyticsModal() {
+    const startEl = document.getElementById('caStartDate');
+    const endEl = document.getElementById('caEndDate');
+    const def = counsellingAnalyticsDefaultRange();
+    if (startEl && !startEl.value) startEl.value = def.start;
+    if (endEl && !endEl.value) endEl.value = def.end;
+
+    document.getElementById('caGenerateBtn')?.addEventListener('click', generateCounsellingAnalytics);
 }

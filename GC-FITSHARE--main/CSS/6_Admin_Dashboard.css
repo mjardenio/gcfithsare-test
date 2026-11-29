@@ -893,6 +893,13 @@ body.dark-mode .flag-status--resolved {
     overflow-y: auto;
 }
 
+.expert-full-text a,
+.expert-detail-text a {
+    color: var(--secondary-color);
+    text-decoration: underline;
+    overflow-wrap: anywhere;
+}
+
 .expert-status-line {
     margin-top: 12px;
     font-size: 13px;

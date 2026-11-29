@@ -1,7 +1,7 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
  * 0_Utilities.js — SHARED LIBRARY (load on every authenticated page before others)
- * ═══════════════════════════════════════════════════════════════════════════ 
+ * ═══════════════════════════════════════════════════════════════════════════  
  *
  * PURPOSE
  *   Single Supabase client, auth helper, HTML safety, dates, notifications,
@@ -457,6 +457,32 @@ function formatDate(dateString) {
     return date.toLocaleDateString();
 }
 
+/** Absolute date+time for schedules/announcements (e.g. "Dec 3, 2026, 2:30 PM"). */
+function formatDateTime(dateString) {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric',
+        hour: 'numeric', minute: '2-digit'
+    });
+}
+
+/** Future-oriented relative time (e.g. "in 5h", "in 2d", or a date far out). */
+function formatTimeUntil(dateString) {
+    const target = new Date(dateString).getTime();
+    if (isNaN(target)) return '';
+    const diff = target - Date.now();
+    if (diff <= 0) return 'any moment';
+    const m = Math.floor(diff / 60000);
+    if (m < 1) return 'in under a minute';
+    if (m < 60) return `in ${m}m`;
+    const h = Math.floor(m / 60);
+    if (h < 48) return `in ${h}h`;
+    const d = Math.floor(h / 24);
+    if (d < 30) return `in ${d}d`;
+    return formatDateTime(dateString);
+}
+
 /**
  * Truncate text to a maximum length with ellipsis
  * @param {string} text - Text to truncate
@@ -494,11 +520,12 @@ function extractFeedPersonalizationTokens(text) {
 
 /**
  * Read lifestyle quiz answers from the feed onboarding modal or profile edit form.
+ * Each dimension allows multiple selections — stored as an array of values.
  * @param {'feed'|'profile'} context
- * @returns {Record<string, string>}
+ * @returns {Record<string, string[]>}
  */
 function readLifestylePersonalitySnapshot(context) {
-    const ids =
+    const names =
         context === 'feed'
             ? {
                   motivation: 'personalityMotivation',
@@ -513,9 +540,11 @@ function readLifestylePersonalitySnapshot(context) {
                   learning_style: 'profilePersonalityLearning'
               };
     const snap = {};
-    for (const [key, id] of Object.entries(ids)) {
-        const v = document.getElementById(id)?.value;
-        if (v) snap[key] = v;
+    for (const [key, name] of Object.entries(names)) {
+        const vals = Array.from(document.querySelectorAll(`input[name="${name}"]:checked`))
+            .map((el) => el.value)
+            .filter(Boolean);
+        if (vals.length) snap[key] = vals;
     }
     return snap;
 }
@@ -1179,4 +1208,537 @@ async function insertNotificationRow(sb, row) {
     }
     const { post_id: _p, comment_id: _c, ...rest } = row;
     return sb.from('notifications').insert(rest);
+}
+
+function resolveProfileAvatarUrl(avatarUrl) {
+    const raw = avatarUrl ? String(avatarUrl).trim() : '';
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+
+    const storagePrefix = /^\/?storage\/v1\/object\/public\/profile-pictures\//i;
+    if (storagePrefix.test(raw)) {
+        return `${SUPABASE_URL}/storage/v1/object/public/profile-pictures/${encodeURI(raw.replace(storagePrefix, ''))}`;
+    }
+
+    const path = raw.replace(/^profile-pictures\//i, '');
+    if (!path.startsWith('profiles/')) return '';
+    const { data } = getSupabaseClient()?.storage?.from('profile-pictures').getPublicUrl(path) || {};
+    return data?.publicUrl || '';
+}
+
+function createDirectoryAvatar(user) {
+    const avatar = document.createElement('span');
+    avatar.className = 'directory-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    const initials = getUserInitials(user.full_name || user.username || 'GC').slice(0, 2);
+    avatar.textContent = initials;
+    const url = resolveProfileAvatarUrl(user.avatar_url);
+    if (url) {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.loading = 'lazy';
+        image.onerror = () => { avatar.textContent = initials; };
+        image.src = url;
+        avatar.replaceChildren(image);
+    }
+    return avatar;
+}
+
+
+// ─── Shared threaded-comment renderer (used by feed + profile) ─────────────
+const COMMENT_REPLY_PREVIEW_LIMIT = 3;
+
+function escapeMentionRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Highlights @mentions after escaping (safe).
+ * A reply's leading @Name is highlighted in full. Every other @mention is a single
+ * username token, so the reply text that follows (for example "Hi") stays unstyled.
+ */
+function formatCommentBodyDisplay(raw, mentionName) {
+    let formatted = escapeHtml(raw || '');
+    const name = String(mentionName || '').trim().replace(/\s+/g, ' ');
+    if (name) {
+        const escapedName = escapeHtml(name);
+        const replyMention = new RegExp(
+            `^@${escapeMentionRegExp(escapedName)}(?=$|[\\s]|[.,!?;:])`,
+            'i'
+        );
+        formatted = formatted.replace(
+            replyMention,
+            (match) => `<span class="comment-mention">${match}</span>`
+        );
+    }
+    formatted = formatted.replace(
+        /(^|[\s])@([^\s@<>.,!?;:]+)(?=$|[\s]|[.,!?;:])/g,
+        (full, lead, mention, offset, str) => {
+            const before = str.slice(0, offset);
+            const opens = (before.match(/<span class="comment-mention">/g) || []).length;
+            const closes = (before.match(/<\/span>/g) || []).length;
+            if (opens > closes) return full;
+            return `${lead}<span class="comment-mention">@${mention}</span>`;
+        }
+    );
+    // Apply basic markdown formatting
+    formatted = formatted
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/__([^_]+)__/g, '<u>$1</u>');
+    return formatted;
+}
+
+function buildCommentTreeHtml(comments, postId) {
+    const byId = new Map((comments || []).map((c) => [c.id, c]));
+    const byParent = new Map();
+    comments.forEach((c) => {
+        const pid = c.parent_comment_id || '__root__';
+        if (!byParent.has(pid)) byParent.set(pid, []);
+        byParent.get(pid).push(c);
+    });
+    byParent.forEach((arr) => {
+        arr.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    });
+
+    const roots = byParent.get('__root__') || [];
+
+    // Viewer role flags differ per page (feed vs profile) — resolve tolerantly.
+    const viewerIsExpert =
+        (typeof currentUserIsExpert !== 'undefined' && !!currentUserIsExpert) ||
+        (typeof profileViewerIsExpert !== 'undefined' && !!profileViewerIsExpert);
+    const viewerIsAdmin =
+        (typeof currentUserIsAdmin !== 'undefined' && !!currentUserIsAdmin) ||
+        (typeof profileViewerIsAdmin !== 'undefined' && !!profileViewerIsAdmin);
+
+    function renderChildReplyBlocks(parentCommentId, kids, depth) {
+        if (!kids.length) return '';
+        const head = kids.slice(0, COMMENT_REPLY_PREVIEW_LIMIT);
+        const tail = kids.slice(COMMENT_REPLY_PREVIEW_LIMIT);
+        const extraId = `replies-extra-${parentCommentId}`;
+        const headHtml = head.map((k) => renderNode(k, depth)).join('');
+        const tailHtml = tail.length
+            ? `<button type="button" class="btn-show-more-replies" data-replies-extra="${extraId}" data-hidden-count="${tail.length}" aria-expanded="false">See ${tail.length} more ${tail.length === 1 ? 'reply' : 'replies'}</button>
+                <div class="comment-replies-extra" id="${extraId}" hidden>${tail.map((k) => renderNode(k, depth)).join('')}</div>`
+            : '';
+        return `<div class="comment-replies-cluster" data-nesting-depth="${depth}">
+            ${headHtml}
+            ${tailHtml}
+        </div>`;
+    }
+
+    function renderNode(c, depth) {
+        const authorName = c.user?.full_name || c.user?.username || 'GC Student';
+        const safeAuthor = escapeHtml(authorName);
+        const attrAuthor = escapeHtml(authorName);
+        const commentAuthorExpert =
+            !!(c.user?.is_expert) ||
+            (c.user_id === currentUser?.id && viewerIsExpert);
+        const commentAuthorAdmin =
+            !!(c.user?.is_admin) ||
+            (c.user_id === currentUser?.id && viewerIsAdmin);
+        const commentExpertBadge =
+            commentAuthorExpert && typeof getExpertUserBadgeSvg === 'function'
+                ? getExpertUserBadgeSvg(`${postId}-${c.id}`)
+                : commentAuthorExpert
+                  ? '<span class="expert-badge-fallback">Expert</span>'
+                  : '';
+        const commentAdminBadge =
+            commentAuthorAdmin && typeof getAdminUserBadgeHtml === 'function'
+                ? getAdminUserBadgeHtml(`c-${postId}-${c.id}`)
+                : commentAuthorAdmin
+                  ? '<span class="admin-badge-fallback">Admin</span>'
+                  : '';
+        const parent = c.parent_comment_id ? byId.get(c.parent_comment_id) : null;
+        const parentAuthor = parent
+            ? parent.user?.full_name || parent.user?.username || 'User'
+            : '';
+        const replyToLine = parent
+            ? `<div class="comment-reply-to">Replying to <strong>${escapeHtml(parentAuthor)}</strong></div>`
+            : '';
+        const kids = byParent.get(c.id) || [];
+        const replyBtn = currentUser
+            ? `<button type="button" class="btn-reply" data-comment-id="${c.id}" data-author-name="${attrAuthor}">Reply</button>`
+            : '';
+        const canDelete = !!currentUser?.id && (c.user_id === currentUser.id || viewerIsAdmin);
+        const canReport = !!currentUser?.id && c.user_id !== currentUser.id;
+        const actionMenu = canDelete || canReport ? `
+            <div class="comment-menu-wrap">
+                <button type="button" class="comment-menu-toggle" aria-label="Comment actions" aria-haspopup="true" aria-expanded="false" title="Comment actions">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+                </button>
+                <div class="comment-action-menu" role="menu" hidden>
+                    ${canReport ? '<button type="button" role="menuitem" class="comment-report-action">Report Comment</button>' : ''}
+                    ${canDelete ? '<button type="button" role="menuitem" class="comment-delete-action">Delete Comment</button>' : ''}
+                </div>
+            </div>` : '';
+        const nested = kids.length ? renderChildReplyBlocks(c.id, kids, depth + 1) : '';
+        const depthCls = `comment-depth-${Math.min(depth, 8)}`;
+        return `
+            <div class="comment-thread ${depth > 0 ? 'comment-thread--nested' : ''} ${depthCls}" data-comment-id="${c.id}" data-comment-owner="${escapeHtml(c.user_id || '')}" style="--thread-depth:${depth}">
+                ${replyToLine}
+                <div class="comment-header">
+                    <strong>${safeAuthor}</strong>
+                    ${commentExpertBadge}
+                    ${commentAdminBadge}
+                    <small>${formatDate(c.created_at)}</small>
+                </div>
+                <p class="comment-text">${formatCommentBodyDisplay(c.body, parentAuthor)}</p>
+                <div class="comment-actions">${replyBtn}${actionMenu}</div>
+                ${nested}
+            </div>`;
+    }
+
+    return roots.map((c) => renderNode(c, 0)).join('');
+}
+
+// Shared comment actions are delegated so they work in both feed and profile
+// comment lists, including lists that are rebuilt after a submit or refresh.
+if (!window.gcfsCommentActionsBound) {
+    window.gcfsCommentActionsBound = true;
+    let pressTimer = null;
+    let pressStart = null;
+    let activeTouchThread = null;
+    let suppressCommentClickUntil = 0;
+    const cancelPress = () => {
+        if (pressTimer) clearTimeout(pressTimer);
+        pressTimer = null;
+        pressStart = null;
+        activeTouchThread = null;
+    };
+
+    document.addEventListener('touchstart', (event) => {
+        const touch = event.touches?.[0];
+        const thread = event.target.closest?.('.comment-thread');
+        if (!touch || !thread || event.target.closest('.comment-actions button, .comment-action-menu, a, input, textarea, select')) return;
+        cancelPress();
+        pressStart = { x: touch.clientX, y: touch.clientY };
+        activeTouchThread = thread;
+        pressTimer = setTimeout(() => {
+            if (!activeTouchThread?.isConnected) return cancelPress();
+            const toggle = activeTouchThread.querySelector('.comment-menu-toggle');
+            if (toggle) {
+                toggleCommentActionMenu(toggle, true);
+                suppressCommentClickUntil = Date.now() + 700;
+            }
+            cancelPress();
+        }, 550);
+    }, { passive: true });
+    document.addEventListener('touchmove', (event) => {
+        const touch = event.touches?.[0];
+        if (!touch || !pressStart) return;
+        if (Math.abs(touch.clientX - pressStart.x) > 10 || Math.abs(touch.clientY - pressStart.y) > 10) cancelPress();
+    }, { passive: true });
+    document.addEventListener('touchend', cancelPress, { passive: true });
+    document.addEventListener('touchcancel', cancelPress, { passive: true });
+    document.addEventListener('contextmenu', (event) => {
+        const thread = event.target.closest?.('.comment-thread');
+        if (!thread || !thread.querySelector('.comment-menu-toggle')) return;
+        event.preventDefault();
+        toggleCommentActionMenu(thread.querySelector('.comment-menu-toggle'), true);
+    });
+    document.addEventListener('click', async (event) => {
+        if (Date.now() < suppressCommentClickUntil && event.target.closest?.('.comment-thread') &&
+            !event.target.closest('.comment-action-menu, .comment-menu-toggle')) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+        const toggle = event.target.closest?.('.comment-menu-toggle');
+        if (toggle) {
+            event.preventDefault();
+            toggleCommentActionMenu(toggle);
+            return;
+        }
+        if (event.target.closest?.('.comment-action-menu')) {
+            const thread = event.target.closest('.comment-thread');
+            const commentId = thread?.dataset.commentId;
+            const postId = thread?.closest('[data-post-id]')?.dataset.postId ||
+                thread?.closest('[id^="comments-modal-"]')?.id?.replace('comments-modal-', '');
+            if (event.target.closest('.comment-report-action')) {
+                closeCommentActionMenus();
+                openCommentReportModal(commentId, postId);
+                return;
+            }
+            if (event.target.closest('.comment-delete-action')) {
+                closeCommentActionMenus();
+                await deleteCommentFromUi(commentId, postId, thread);
+                return;
+            }
+            return;
+        }
+        if (!event.target.closest('.comment-menu-wrap')) closeCommentActionMenus();
+    });
+}
+
+function toggleCommentActionMenu(toggle, forceOpen = false) {
+    const menu = toggle?.parentElement?.querySelector('.comment-action-menu');
+    if (!menu) return;
+    const open = forceOpen || menu.hidden;
+    closeCommentActionMenus();
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+        const list = toggle.closest('.comments-list');
+        const boundaryBottom = list ? list.getBoundingClientRect().bottom : window.innerHeight;
+        const estimatedMenuHeight = menu.querySelectorAll('button').length * 42 + 12;
+        menu.classList.toggle('opens-up', toggle.getBoundingClientRect().bottom + estimatedMenuHeight > boundaryBottom);
+    }
+}
+
+function closeCommentActionMenus() {
+    document.querySelectorAll('.comment-action-menu:not([hidden])').forEach((menu) => {
+        menu.hidden = true;
+        menu.parentElement?.querySelector('.comment-menu-toggle')?.setAttribute('aria-expanded', 'false');
+    });
+}
+
+function ensureCommentReportModal() {
+    let modal = document.getElementById('gcfsCommentReportModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'gcfsCommentReportModal';
+    modal.className = 'modal hidden gcfs-comment-report-modal';
+    modal.innerHTML = `
+        <div class="modal-content report-modal" role="dialog" aria-modal="true" aria-labelledby="gcfsCommentReportTitle">
+            <div class="modal-header"><h2 id="gcfsCommentReportTitle">Report Comment</h2><button type="button" class="modal-close" data-close-comment-report aria-label="Close">&times;</button></div>
+            <div class="modal-body">
+                <label for="gcfsCommentReportReason">Reason for reporting:</label>
+                <select id="gcfsCommentReportReason"><option value="">Select a reason</option><option value="inappropriate">Inappropriate Content</option><option value="spam">Spam</option><option value="harassment">Harassment</option><option value="false-info">False Information</option><option value="other">Other</option></select>
+                <textarea id="gcfsCommentReportDetails" placeholder="Provide additional details..." maxlength="500"></textarea>
+                <div class="modal-actions"><button type="button" class="btn-danger" data-submit-comment-report>Submit Report</button><button type="button" class="btn-secondary" data-close-comment-report>Cancel</button></div>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (event) => {
+        if (event.target === modal || event.target.closest('[data-close-comment-report]')) {
+            modal.classList.add('hidden');
+            modal.classList.remove('active');
+            modal.dataset.commentId = '';
+            modal.dataset.postId = '';
+        }
+        if (event.target.closest('[data-submit-comment-report]')) void submitCommentReport();
+    });
+    return modal;
+}
+
+async function openCommentReportModal(commentId, postId) {
+    if (!currentUser?.id || !commentId || !postId) return;
+    const thread = document.querySelector(`.comment-thread[data-comment-id="${CSS.escape(String(commentId))}"]`);
+    if (!thread) return;
+    const modal = ensureCommentReportModal();
+    modal.dataset.commentId = commentId;
+    modal.dataset.postId = postId;
+    modal.querySelector('#gcfsCommentReportReason').value = '';
+    modal.querySelector('#gcfsCommentReportDetails').value = '';
+    modal.classList.remove('hidden');
+    modal.classList.add('active');
+}
+
+async function submitCommentReport() {
+    const modal = document.getElementById('gcfsCommentReportModal');
+    const reason = modal?.querySelector('#gcfsCommentReportReason')?.value?.trim();
+    const details = modal?.querySelector('#gcfsCommentReportDetails')?.value?.trim() || '';
+    const commentId = modal?.dataset.commentId;
+    const postId = modal?.dataset.postId;
+    const button = modal?.querySelector('[data-submit-comment-report]');
+    if (!currentUser?.id || !commentId || !postId) return;
+    if (!reason) { CustomAlert.show('Oops!', 'Please select a reason for reporting.'); return; }
+    try {
+        button.disabled = true;
+        button.textContent = 'Submitting...';
+        const sb = getSupabaseClient();
+        const { data: comment, error: commentError } = await sb.from('comments').select('id,user_id,post_id').eq('id', commentId).eq('post_id', postId).eq('is_deleted', false).maybeSingle();
+        if (commentError) throw commentError;
+        if (!comment) throw new Error('This comment is no longer available.');
+        if (comment.user_id === currentUser.id) throw new Error('You cannot report your own comment.');
+        const { error } = await sb.from('flagged_content').insert({
+            post_id: comment.post_id,
+            comment_id: comment.id,
+            reported_user_id: comment.user_id,
+            content_type: 'comment',
+            flagged_by: currentUser.id,
+            reason: details ? `${reason}: ${details}` : reason,
+            status: 'pending'
+        });
+        if (error) throw error;
+        if (typeof notifyAllAdmins === 'function') await notifyAllAdmins({ type: 'admin_flagged_post', title: 'New comment reported — please review', message: 'A user reported a comment. Open Admin Dashboard → User-reported posts to review it.' });
+        CustomAlert.show('Report submitted', 'Thanks. Our team will review this comment.', 'success');
+        modal.classList.add('hidden');
+        modal.classList.remove('active');
+    } catch (error) {
+        console.error('Comment report error:', error);
+        CustomAlert.show('Error', error.message || 'Failed to submit report. Please try again.', 'error');
+    } finally {
+        if (button) { button.disabled = false; button.textContent = 'Submit Report'; }
+    }
+}
+
+async function deleteCommentFromUi(commentId, postId, thread) {
+    if (!currentUser?.id || !commentId || !thread) return;
+    const ownsComment = thread.dataset.commentOwner === currentUser.id;
+    const isAdmin = !!(
+        (typeof currentUserIsAdmin !== 'undefined' && currentUserIsAdmin) ||
+        (typeof profileViewerIsAdmin !== 'undefined' && profileViewerIsAdmin)
+    );
+    if (!ownsComment && !isAdmin) {
+        CustomAlert.show('Delete Comment', 'You can delete only your own comments.', 'error');
+        return;
+    }
+    const proceed = typeof CustomAlert?.confirm === 'function'
+        ? await CustomAlert.confirm('Delete comment?', 'This comment will be removed from the conversation.', { confirmText: 'Delete Comment', cancelText: 'Cancel', danger: true })
+        : window.confirm('Delete this comment?');
+    if (!proceed) return;
+    try {
+        const sb = getSupabaseClient();
+        const { error } = await sb.rpc('gcfs_delete_comment', { target_comment_id: commentId });
+        if (error) throw error;
+        const list = thread.closest('.comments-list');
+        thread.remove();
+        if (list && !list.querySelector('.comment-thread')) list.innerHTML = '<p class="comment-empty">No comments yet. Be the first!</p>';
+        document.querySelectorAll(`[data-post-id="${CSS.escape(String(postId))}"] .comment-count`).forEach((count) => {
+            count.textContent = String(Math.max(0, (parseInt(count.textContent || '0', 10) || 0) - 1));
+        });
+        CustomAlert.show('Comment deleted', 'The comment was removed.', 'success');
+    } catch (error) {
+        console.error('Comment deletion error:', error);
+        CustomAlert.show('Delete failed', error.message || 'Failed to delete comment. Please try again.', 'error');
+    }
+}
+
+// Facebook-style relative timestamp: "Just now", "Xm ago", "Xh ago",
+// "Yesterday", "Xd ago", then the plain date once it's a while old.
+function formatPostTimestamp(dateString) {
+    const d = new Date(dateString);
+    if (Number.isNaN(d.getTime())) return '';
+    const diffMs = Date.now() - d.getTime();
+    if (diffMs < 0) {
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days === 1) return 'Yesterday';
+    if (days < 7) return `${days}d ago`;
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// Pick the best public display name for a user row.
+// full_name often falls back to the email local-part (student ID) at signup,
+// so prefer username whenever full_name is missing or just the email prefix.
+function pickDisplayName(user) {
+    const fn = (user?.full_name || '').trim();
+    const un = (user?.username || '').trim();
+    const local = (user?.email || '').split('@')[0].trim();
+    if (fn && fn !== local) return fn;
+    if (un) return un;
+    if (fn) return fn;
+    return local || 'Someone';
+}
+
+// ─── Shared GC college / course program data ─────────────────────────────────
+// Used by Profile Edit and Expert Application cascading dropdowns.
+const GC_PROGRAMS = [
+    { college: 'CAHS', name: 'College of Allied Health Studies', courses: ['BSN', 'BSM'] },
+    { college: 'CBA',  name: 'College of Business and Accountancy', courses: [
+        'BSA',
+        'BSBA — Financial Management',
+        'BSBA — Human Resource Management',
+        'BSBA — Marketing Management',
+        'BSCA'
+    ]},
+    { college: 'CCS',  name: 'College of Computer Studies', courses: [
+        'BSCS',
+        'BSEMC — Digital Animation Technology',
+        'BSEMC — Game Development',
+        'BSIT'
+    ]},
+    { college: 'CEAS', name: 'College of Education, Arts, and Sciences', courses: [
+        'BACOMM', 'BCAEd', 'BECEd', 'BEEd', 'BPEd',
+        'BSEd — English', 'BSEd — Filipino', 'BSEd — Mathematics',
+        'BSEd — Science', 'BSEd — Social Studies',
+        'TCP'
+    ]},
+    { college: 'CHTM', name: 'College of Hospitality and Tourism Management', courses: ['BSHM', 'BSTM'] }
+];
+
+function gcProgramByCollege(abbr) {
+    return GC_PROGRAMS.find(p => p.college === abbr) || null;
+}
+
+function populateCollegeSelectOptions(sel, selectedAbbr = '') {
+    if (!sel) return;
+    sel.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select college…';
+    sel.appendChild(placeholder);
+    GC_PROGRAMS.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.college;
+        opt.textContent = `${p.college} — ${p.name}`;
+        sel.appendChild(opt);
+    });
+    if (selectedAbbr) sel.value = selectedAbbr;
+}
+
+function populateCourseSelectOptions(sel, collegeAbbr, selectedValue = '') {
+    if (!sel) return;
+    sel.innerHTML = '';
+    const prog = collegeAbbr ? gcProgramByCollege(collegeAbbr) : null;
+    if (!prog) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = collegeAbbr ? 'No courses for this college' : 'Select a college first…';
+        sel.appendChild(opt);
+        if (selectedValue) {
+            const custom = document.createElement('option');
+            custom.value = selectedValue;
+            custom.textContent = `Current: ${selectedValue}`;
+            sel.appendChild(custom);
+            sel.value = selectedValue;
+        }
+        return;
+    }
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Select course / program…';
+    sel.appendChild(placeholder);
+    prog.courses.forEach(course => {
+        const opt = document.createElement('option');
+        opt.value = `${prog.college} - ${course}`;
+        opt.textContent = course;
+        sel.appendChild(opt);
+    });
+    const match = prog.courses.find(c => `${prog.college} - ${c}` === selectedValue);
+    if (match) {
+        sel.value = `${prog.college} - ${match}`;
+    } else if (selectedValue) {
+        const custom = document.createElement('option');
+        custom.value = selectedValue;
+        custom.textContent = `Current: ${selectedValue}`;
+        sel.appendChild(custom);
+        sel.value = selectedValue;
+    }
+}
+
+// Parse a stored course value ("CCS - BSIT", or legacy free text) into the selects.
+function applyStoredCourseToSelectsElements(collegeSel, courseSel, stored) {
+    const value = (stored || '').trim();
+    if (!value) {
+        if (collegeSel) collegeSel.value = '';
+        populateCourseSelectOptions(courseSel, '', '');
+        return;
+    }
+    const m = value.match(/^([A-Z]{2,6})\s*[-–—]\s*(.+)$/);
+    if (m && gcProgramByCollege(m[1])) {
+        if (collegeSel) collegeSel.value = m[1];
+        populateCourseSelectOptions(courseSel, m[1], value);
+        return;
+    }
+    if (collegeSel) collegeSel.value = '';
+    populateCourseSelectOptions(courseSel, '', value);
 }

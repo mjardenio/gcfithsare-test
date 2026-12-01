@@ -328,6 +328,24 @@ body.dark-mode {
     position: relative;
 }
 
+.guidance-date-control {
+    position: relative;
+    min-width: 0;
+}
+
+.guidance-date-control input[type="hidden"] {
+    display: none;
+}
+
+.date-picker .guidance-date-control {
+    flex: 1 1 190px;
+    width: auto;
+}
+
+.walk-in-form-container .guidance-date-control {
+    width: 100%;
+}
+
 .date-selection-label {
     display: block;
     margin-bottom: 8px;
@@ -405,6 +423,11 @@ body.dark-mode {
     border-radius: 8px;
     background: var(--card-bg);
     box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+
+.guidance-date-control--admin .booking-calendar {
+    width: min(360px, calc(100vw - 32px));
+    min-width: min(280px, calc(100vw - 32px));
 }
 
 .booking-calendar.hidden {
@@ -492,9 +515,6 @@ body.dark-mode {
 .topic-selection select {
     cursor: pointer;
     appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 14px center;
     padding-right: 36px;
 }
 
@@ -1495,7 +1515,7 @@ body.dark-mode .time-selection select option:disabled {
   .guidance-container { padding: 16px 10px; }
   .guidance-header h2 { font-size: 22px; }
   .form-section, .info-section, .unavailable-section { padding: 16px 13px; }
-  .date-picker input, .date-picker button { width: 100%; }
+  .date-picker > input, .date-picker > button { width: 100%; }
 }
 
 /* Mobile header: title centered, menu pinned like Home. */
@@ -1705,13 +1725,11 @@ body.dark-mode .time-selection select option:disabled {
     width: 100%;
     min-width: 0;
     min-height: 44px;
-    padding: 12px 40px 12px 14px;
+    padding: 12px 42px 12px 14px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background-color: var(--light-bg);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 14px center;
+    background-image: none;
     color: var(--text-primary);
     font: inherit;
     font-size: 14px;
@@ -1719,6 +1737,41 @@ body.dark-mode .time-selection select option:disabled {
     appearance: none;
     -webkit-appearance: none;
     transition: var(--transition);
+}
+
+.guidance-select-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    --guidance-select-caret: var(--text-secondary);
+}
+
+.guidance-select-wrap::after {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    color: var(--guidance-select-caret);
+    content: "▾";
+    font-size: 14px;
+    line-height: 1;
+    pointer-events: none;
+    transform: translateY(-50%);
+    transition: color .18s ease;
+}
+
+.guidance-select-wrap:focus-within {
+    --guidance-select-caret: var(--primary-color);
+}
+
+.guidance-select-wrap--availability {
+    flex: 1 1 190px;
+    width: auto;
+    --guidance-select-caret: var(--primary-color);
+}
+
+.date-picker .guidance-select-wrap {
+    flex: 1 1 190px;
+    width: auto;
 }
 
 .guidance-select:focus {
@@ -1759,29 +1812,38 @@ body.dark-mode .time-selection select option:disabled {
     width: auto;
     min-width: 190px;
     flex: 1 1 190px;
-    padding: 12px 40px 12px 14px;
+    padding: 12px 42px 12px 14px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background-color: var(--light-bg);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
-    background-position: right 14px center;
     color: var(--primary-color);
     font-weight: 600;
 }
 
 .walk-in-form-container select.guidance-select {
     min-height: 44px;
-    padding: 12px 40px 12px 14px;
+    padding: 12px 42px 12px 14px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background-color: var(--light-bg);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
-    background-position: right 14px center;
     color: var(--text-primary);
     font: inherit;
     font-size: 14px;
     appearance: none;
     -webkit-appearance: none;
+}
+
+.walk-in-form-container textarea.guidance-topic-field {
+    padding: 12px 14px;
+    border-radius: 6px;
+    background-color: var(--light-bg);
+    font-size: 14px;
+}
+
+.walk-in-form-container textarea.guidance-topic-field:focus {
+    border-color: var(--primary-color);
+    background-color: var(--card-bg);
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, 0.16);
 }
 
 body.dark-mode .guidance-select:disabled,
@@ -1799,5 +1861,9 @@ body.dark-mode .guidance-select option {
     #unavailableTimeSlot.guidance-select {
         min-width: 0;
         flex: 1 1 190px;
+    }
+    .guidance-date-control--admin .booking-calendar {
+        width: min(340px, calc(100vw - 28px));
+        min-width: min(280px, calc(100vw - 28px));
     }
 }

@@ -4063,15 +4063,6 @@ body.dark-mode .comment-replies-cluster[data-nesting-depth="1"] { background: rg
     border-radius: 6px;
 }
 
-.feed-actions > .notification-btn:first-child {
-    color: var(--primary-color, #1dd1a1);
-}
-.feed-actions > .notification-btn:first-child:hover,
-.feed-actions > .notification-btn:first-child:focus-visible {
-    background: rgba(29, 209, 161, 0.1);
-    outline-color: var(--primary-color, #1dd1a1);
-}
-
 /* Discord-style toast (dark in both themes) */
 #notifToastWrap { z-index: 10060; }
 .notif-toast {

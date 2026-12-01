@@ -1233,15 +1233,18 @@ body.dark-mode {
     grid-column: 1 / -1;
 }
 
-.walk-in-referral {
+.walk-in-form-container #walkInForm .walk-in-referral {
     min-width: 0;
     padding: 0;
     border: 0;
+    gap: 12px;
 }
 
 .walk-in-type-options {
     display: grid;
     grid-template-columns: 1fr 1fr;
+    box-sizing: border-box;
+    height: 40px;
     max-width: 560px;
     overflow: hidden;
     border: 1px solid var(--primary-color);
@@ -1251,6 +1254,8 @@ body.dark-mode {
 
 .walk-in-segment {
     position: relative;
+    display: flex;
+    height: 100%;
     min-width: 0;
     cursor: pointer;
 }
@@ -1264,11 +1269,14 @@ body.dark-mode {
 
 .walk-in-segment span {
     display: flex;
+    width: 100%;
+    height: 100%;
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    min-height: 44px;
-    padding: 6px 14px;
+    min-height: 0;
+    padding: 0 14px;
+    line-height: 1.2;
     background: #fff;
     color: var(--primary-color);
     text-align: center;

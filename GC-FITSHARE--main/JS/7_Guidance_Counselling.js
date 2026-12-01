@@ -13,6 +13,7 @@ let selectedTime = null;
 let unavailableDatesSet = new Set();
 let bookedSlotsForDate = new Set();
 let adminBookingsCache = [];
+let isRecordingWalkIn = false;
 
 // Time slots available
 const TIME_SLOTS = [
@@ -62,6 +63,7 @@ async function initGuidanceCounselling() {
         if (sessionDateInput) sessionDateInput.min = today;
         if (unavailableDateInput) unavailableDateInput.min = today;
         if (unavailableTimeDateInput) unavailableTimeDateInput.min = today;
+        initializeWalkInTimeOptions();
 
         // Initialize calendar (only if the calendar markup exists)
         if (document.getElementById('calendarGrid')) {
@@ -162,7 +164,7 @@ function setupEventListeners() {
     document.getElementById('scheduleBtn')?.addEventListener('click', scheduleSession);
 
     // Admin tabs
-    document.querySelectorAll('.tab-btn').forEach(btn => {
+    document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
             const tab = btn.dataset.tab;
             switchTab(tab);
@@ -175,6 +177,17 @@ function setupEventListeners() {
     // Block a specific time slot (admin)
     document.getElementById('addUnavailableTime')?.addEventListener('click', addUnavailableTime);
 
+    document.getElementById('openWalkInModal')?.addEventListener('click', openWalkInModal);
+    document.getElementById('closeWalkInModal')?.addEventListener('click', closeWalkInModal);
+    document.getElementById('cancelWalkInBtn')?.addEventListener('click', closeWalkInModal);
+    document.getElementById('walkInModal')?.addEventListener('click', (event) => {
+        if (event.target.id === 'walkInModal') closeWalkInModal();
+    });
+    document.getElementById('walkInForm')?.addEventListener('submit', recordWalkInAppointment);
+    document.querySelectorAll('input[name="walkInReferralType"]').forEach(radio => {
+        radio.addEventListener('change', updateWalkInReferralFields);
+    });
+
     // Success modal
     document.getElementById('closeSuccessModal')?.addEventListener('click', () => {
         const m = document.getElementById('successModal');
@@ -185,6 +198,143 @@ function setupEventListeners() {
         const m = document.getElementById('successModal');
         if (m) m.style.display = 'none';
     });
+}
+
+// Build walk-in options from the same source and formatter as online booking.
+function initializeWalkInTimeOptions() {
+    const select = document.getElementById('walkInTime');
+    if (!select) return;
+    select.innerHTML = '<option value="">Select a time slot</option>';
+    TIME_SLOTS.forEach(time => {
+        const option = document.createElement('option');
+        option.value = time;
+        option.textContent = formatTimeSlot(time);
+        select.appendChild(option);
+    });
+    const dateInput = document.getElementById('walkInDate');
+    if (dateInput) dateInput.max = new Date().toLocaleDateString('en-CA');
+}
+
+function openWalkInModal() {
+    if (!isAdmin) return;
+    const modal = document.getElementById('walkInModal');
+    if (!modal) return;
+    resetWalkInForm();
+    modal.classList.add('active');
+    modal.setAttribute('aria-hidden', 'false');
+    document.getElementById('walkInDate')?.focus();
+}
+
+function closeWalkInModal() {
+    if (isRecordingWalkIn) return;
+    const modal = document.getElementById('walkInModal');
+    modal?.classList.remove('active');
+    modal?.setAttribute('aria-hidden', 'true');
+    resetWalkInForm();
+}
+
+function resetWalkInForm() {
+    document.getElementById('walkInForm')?.reset();
+    document.getElementById('walkInReferredByGroup')?.classList.add('hidden');
+    document.getElementById('walkInReferredBy')?.removeAttribute('required');
+    document.getElementById('walkInFormError').textContent = '';
+    document.querySelectorAll('.walk-in-error').forEach(error => { error.textContent = ''; });
+    document.querySelectorAll('#walkInForm [aria-invalid="true"]').forEach(field => field.removeAttribute('aria-invalid'));
+}
+
+function updateWalkInReferralFields() {
+    const type = document.querySelector('input[name="walkInReferralType"]:checked')?.value;
+    const group = document.getElementById('walkInReferredByGroup');
+    const referredBy = document.getElementById('walkInReferredBy');
+    const isReferred = type === 'referred';
+    group?.classList.toggle('hidden', !isReferred);
+    if (!referredBy) return;
+    referredBy.required = isReferred;
+    if (isReferred) {
+        referredBy.focus();
+    } else {
+        referredBy.value = '';
+        referredBy.removeAttribute('aria-invalid');
+        document.getElementById('walkInReferredByError').textContent = '';
+    }
+}
+
+function setWalkInFieldError(fieldId, errorId, message) {
+    const field = document.getElementById(fieldId);
+    const error = document.getElementById(errorId);
+    if (error) error.textContent = message;
+    if (field) {
+        if (message) field.setAttribute('aria-invalid', 'true');
+        else field.removeAttribute('aria-invalid');
+    }
+}
+
+async function recordWalkInAppointment(event) {
+    event.preventDefault();
+    if (!isAdmin || isRecordingWalkIn) return;
+
+    const date = document.getElementById('walkInDate').value;
+    const time = document.getElementById('walkInTime').value;
+    const topic = document.getElementById('walkInTopic').value.trim();
+    const notes = document.getElementById('walkInNotes').value.trim();
+    const referralType = document.querySelector('input[name="walkInReferralType"]:checked')?.value || '';
+    const referredBy = referralType === 'referred' ? document.getElementById('walkInReferredBy').value.trim() : '';
+    let valid = true;
+    const requiredErrors = [
+        ['walkInDate', 'walkInDateError', date ? '' : 'Select the date of the visit.'],
+        ['walkInTime', 'walkInTimeError', time ? '' : 'Select a time slot.'],
+        ['walkInTopic', 'walkInTopicError', topic ? '' : 'Enter the topic or reason for the visit.']
+    ];
+    requiredErrors.forEach(([fieldId, errorId, message]) => {
+        setWalkInFieldError(fieldId, errorId, message);
+        if (message) valid = false;
+    });
+    const referralError = referralType ? '' : 'Select Self-referred or Referred.';
+    document.getElementById('walkInReferralTypeError').textContent = referralError;
+    if (referralError) valid = false;
+    const referredByError = referralType === 'referred' && !referredBy ? 'Enter the name of the referring person.' : '';
+    setWalkInFieldError('walkInReferredBy', 'walkInReferredByError', referredByError);
+    if (referredByError) valid = false;
+    const formError = document.getElementById('walkInFormError');
+    formError.textContent = '';
+    if (!valid) return;
+
+    const recordButton = document.getElementById('recordWalkInBtn');
+    const cancelButton = document.getElementById('cancelWalkInBtn');
+    const closeButton = document.getElementById('closeWalkInModal');
+    isRecordingWalkIn = true;
+    recordButton.disabled = true;
+    recordButton.textContent = 'Recording…';
+    cancelButton.disabled = true;
+    closeButton.disabled = true;
+    try {
+        const { error } = await supabase.rpc('gcfs_record_walk_in_appointment', {
+            p_session_date: date,
+            p_time_slot: time,
+            p_topic: topic,
+            p_notes: notes || null,
+            p_referral_type: referralType,
+            p_referred_by: referredBy || null
+        });
+        if (error) throw error;
+
+        document.getElementById('walkInModal').classList.remove('active');
+        document.getElementById('walkInModal').setAttribute('aria-hidden', 'true');
+        resetWalkInForm();
+        CustomAlert.show('Walk-in recorded', 'The walk-in appointment was added to All Bookings and the Audit Log.', 'success');
+        await Promise.all([loadAdminBookings(), loadAuditLog()]);
+    } catch (error) {
+        console.error('Error recording walk-in appointment:', error);
+        formError.textContent = error?.message?.includes('already booked')
+            ? 'That date and time already has an active booking. Choose another timeslot.'
+            : 'Could not record the walk-in. Please check the details and try again.';
+    } finally {
+        isRecordingWalkIn = false;
+        recordButton.disabled = false;
+        recordButton.textContent = 'Record';
+        cancelButton.disabled = false;
+        closeButton.disabled = false;
+    }
 }
 
 // Render calendar
@@ -679,6 +829,7 @@ async function scheduleSession() {
             topic: document.getElementById('sessionTopic').value,
             notes: document.getElementById('sessionNotes').value || null,
             status: 'pending',
+            appointment_source: 'online',
             created_at: new Date().toISOString()
         };
 
@@ -997,7 +1148,8 @@ async function loadAdminBookings() {
             .from('counselling_bookings')
             .select(`
                 *,
-                user:users!counselling_bookings_user_id_fkey(full_name, username)
+                user:users!counselling_bookings_user_id_fkey(full_name, username),
+                recorder:users!counselling_bookings_recorded_by_fkey(full_name, username)
             `)
             .order('session_date', { ascending: false });
 
@@ -1042,20 +1194,33 @@ async function loadAdminBookings() {
             const stLabel = statusLabel[statusClass] || statusClass;
             const isPending = statusClass === 'pending';
             
+            const isWalkIn = booking.appointment_source === 'walk_in';
+            const sourceBadge = isWalkIn
+                ? '<span class="booking-source-badge walk-in">Walk-in</span>'
+                : booking.appointment_source === 'online'
+                    ? '<span class="booking-source-badge booked-online">Booked Online</span>'
+                    : '';
+            const referralLabel = booking.referral_type === 'referred' ? 'Referred' : 'Self-referred';
+            const displayName = isWalkIn
+                ? 'Walk-in appointment'
+                : (booking.user?.full_name || booking.user?.username || 'Unknown User');
+
             html += `
                 <div class="booking-card ${statusClass}">
                     <div class="booking-header">
-                        <h4>${booking.user?.full_name || booking.user?.username || 'Unknown User'}</h4>
-                        <span class="status-badge ${statusClass}">${stLabel}</span>
+                        <h4>${escapeHtml(displayName)}</h4>
+                        <div class="booking-badges">${sourceBadge}<span class="status-badge ${statusClass}">${escapeHtml(stLabel)}</span></div>
                     </div>
                     <div class="booking-details">
-                        <p><strong>Username:</strong> ${escapeHtml(booking.user?.username ? '@' + String(booking.user.username).replace(/^@+/, '') : 'Username not set')}</p>
-                        <p><strong>Date:</strong> ${formattedDate}</p>
-                        <p><strong>Time:</strong> ${formatTime(booking.time_slot)}</p>
-                        <p><strong>Topic:</strong> ${booking.topic}</p>
-                        ${booking.notes ? `<p><strong>Notes:</strong> ${booking.notes}</p>` : ''}
-                        ${booking.cancel_reason ? `<p><strong>Cancellation reason:</strong> ${booking.cancel_reason}</p>` : ''}
-                        ${booking.rejection_reason ? `<p><strong>Rejection reason:</strong> ${booking.rejection_reason}</p>` : ''}
+                        ${isWalkIn ? `<p><strong>Recorded by:</strong> ${escapeHtml(booking.recorder?.full_name || booking.recorder?.username || 'Administrator')}</p>
+                        <p><strong>Referral type:</strong> ${referralLabel}</p>
+                        ${booking.referral_type === 'referred' && booking.referred_by ? `<p><strong>Referred by:</strong> ${escapeHtml(booking.referred_by)}</p>` : ''}` : `<p><strong>Username:</strong> ${escapeHtml(booking.user?.username ? '@' + String(booking.user.username).replace(/^@+/, '') : 'Username not set')}</p>`}
+                        <p><strong>Date:</strong> ${escapeHtml(formattedDate)}</p>
+                        <p><strong>Time:</strong> ${escapeHtml(formatTime(booking.time_slot))}</p>
+                        <p><strong>Topic:</strong> ${escapeHtml(booking.topic)}</p>
+                        ${booking.notes ? `<p><strong>Notes:</strong> ${escapeHtml(booking.notes)}</p>` : ''}
+                        ${booking.cancel_reason ? `<p><strong>Cancellation reason:</strong> ${escapeHtml(booking.cancel_reason)}</p>` : ''}
+                        ${booking.rejection_reason ? `<p><strong>Rejection reason:</strong> ${escapeHtml(booking.rejection_reason)}</p>` : ''}
                         ${booking.cancelled_at ? `<p><strong>Cancelled:</strong> ${new Date(booking.cancelled_at).toLocaleString('en-US')}</p>` : ''}
                     </div>
                     <div class="booking-actions">
@@ -1519,7 +1684,7 @@ async function loadAuditLog() {
         list.innerHTML = rows.map(r => `
             <div class="audit-log-item">
                 <div class="audit-log-head">
-                    <span class="audit-action audit-action--${String(r.action || '').replace(/[^a-z_]/g, '')}">${escapeHtml((r.action || 'event').replace(/_/g, ' '))}</span>
+                    <span class="audit-action audit-action--${String(r.action || '').replace(/[^a-z_]/g, '')}">${escapeHtml(r.action === 'recorded_walk_in' ? 'Recorded Walk-in' : (r.action || 'event').replace(/_/g, ' '))}</span>
                     <span class="audit-time">${escapeHtml(new Date(r.created_at).toLocaleString('en-US'))}</span>
                 </div>
                 <div class="audit-log-meta">
@@ -1536,7 +1701,7 @@ async function loadAuditLog() {
 // Switch admin tabs
 function switchTab(tab) {
     // Update tab buttons
-    document.querySelectorAll('.tab-btn').forEach(btn => {
+        document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tab === tab);
     });
 

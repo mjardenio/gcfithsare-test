@@ -15,6 +15,7 @@ let unavailableDatesLoadFailed = true;
 let bookedSlotsForDate = new Set();
 let bookedSlotsLoadFailed = false;
 let slotAvailabilityRequestId = 0;
+const auxiliaryDatePickerMonths = new Map();
 let adminBookingsCache = [];
 let isRecordingWalkIn = false;
 
@@ -148,6 +149,7 @@ function setupEventListeners() {
     document.getElementById('sessionDatePicker')?.addEventListener('click', () => {
         const calendar = document.getElementById('bookingCalendar');
         if (!calendar) return;
+        closeAuxiliaryDatePickers();
         const isOpening = calendar.classList.contains('hidden');
         calendar.classList.toggle('hidden', !isOpening);
         document.getElementById('sessionDatePicker').setAttribute('aria-expanded', String(isOpening));
@@ -155,9 +157,11 @@ function setupEventListeners() {
     });
     document.getElementById('bookingCalendar')?.addEventListener('click', event => event.stopPropagation());
     document.addEventListener('click', event => {
-        if (event.target.closest('.date-selection')) return;
+        if (event.target.closest('.guidance-date-control')) return;
         closeBookingCalendar();
+        closeAuxiliaryDatePickers();
     });
+    setupAuxiliaryDatePickers();
 
     // Time selection
     document.getElementById('sessionTime')?.addEventListener('change', (e) => {
@@ -206,6 +210,101 @@ function setupEventListeners() {
     });
 }
 
+function setupAuxiliaryDatePickers() {
+    document.querySelectorAll('.guidance-date-control[data-date-input]').forEach(control => {
+        const inputId = control.dataset.dateInput;
+        const input = document.getElementById(inputId);
+        const button = control.querySelector('.session-date-picker');
+        const calendar = control.querySelector('.booking-calendar');
+        const grid = control.querySelector('[data-date-grid]');
+        if (!input || !button || !calendar || !grid) return;
+
+        const today = getManilaDateParts();
+        auxiliaryDatePickerMonths.set(inputId, new Date(today.year, today.month - 1, 1, 12));
+        updateGuidanceDatePickerLabel(inputId);
+
+        button.addEventListener('click', () => {
+            closeBookingCalendar();
+            closeAuxiliaryDatePickers(control);
+            const isOpening = calendar.classList.contains('hidden');
+            calendar.classList.toggle('hidden', !isOpening);
+            button.setAttribute('aria-expanded', String(isOpening));
+            if (isOpening) {
+                if (input.value) {
+                    const [year, month] = input.value.split('-').map(Number);
+                    auxiliaryDatePickerMonths.set(inputId, new Date(year, month - 1, 1, 12));
+                }
+                renderAuxiliaryDateCalendar(control, inputId);
+            }
+        });
+
+        calendar.querySelector('[data-date-prev]')?.addEventListener('click', () => {
+            const month = auxiliaryDatePickerMonths.get(inputId);
+            month.setMonth(month.getMonth() - 1);
+            renderAuxiliaryDateCalendar(control, inputId);
+        });
+        calendar.querySelector('[data-date-next]')?.addEventListener('click', () => {
+            const month = auxiliaryDatePickerMonths.get(inputId);
+            month.setMonth(month.getMonth() + 1);
+            renderAuxiliaryDateCalendar(control, inputId);
+        });
+        grid.addEventListener('click', event => {
+            const dayButton = event.target.closest('.calendar-day[data-date]');
+            if (!dayButton || dayButton.disabled) return;
+            input.value = dayButton.dataset.date;
+            updateGuidanceDatePickerLabel(inputId);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            calendar.classList.add('hidden');
+            button.setAttribute('aria-expanded', 'false');
+        });
+    });
+}
+
+function closeAuxiliaryDatePickers(exceptControl = null) {
+    document.querySelectorAll('.guidance-date-control[data-date-input]').forEach(control => {
+        if (control === exceptControl) return;
+        control.querySelector('.booking-calendar')?.classList.add('hidden');
+        control.querySelector('.session-date-picker')?.setAttribute('aria-expanded', 'false');
+    });
+}
+
+function updateGuidanceDatePickerLabel(inputId) {
+    const control = document.querySelector(`.guidance-date-control[data-date-input="${inputId}"]`);
+    const input = document.getElementById(inputId);
+    const label = control?.querySelector('[data-date-label]');
+    if (label) label.textContent = input?.value ? formatBookingDate(input.value) : 'Choose a date';
+}
+
+function renderAuxiliaryDateCalendar(control, inputId) {
+    const grid = control.querySelector('[data-date-grid]');
+    const monthYear = control.querySelector('[data-date-month]');
+    const input = document.getElementById(inputId);
+    const monthDate = auxiliaryDatePickerMonths.get(inputId);
+    if (!grid || !monthYear || !input || !monthDate) return;
+
+    const year = monthDate.getFullYear();
+    const month = monthDate.getMonth();
+    monthYear.textContent = monthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const firstDay = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const today = getManilaDateString();
+    let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+        .map(day => `<div class="calendar-day-header">${day}</div>`).join('');
+
+    for (let i = 0; i < firstDay.getDay(); i++) html += '<div class="calendar-day empty"></div>';
+    for (let day = 1; day <= daysInMonth; day++) {
+        const dateKey = dateKeyFromParts(year, month, day);
+        const disabled = (input.min && dateKey < input.min) || (input.max && dateKey > input.max);
+        let classes = 'calendar-day';
+        if (dateKey === today) classes += ' today';
+        if (dateKey === input.value) classes += ' selected';
+        if (disabled) classes += ' disabled';
+        html += `<button type="button" class="${classes}" data-date="${dateKey}" aria-label="${dateKey}"${disabled ? ' disabled aria-disabled="true"' : ''}>${day}</button>`;
+    }
+    grid.innerHTML = html;
+}
+
 // Build walk-in options from the same source and formatter as online booking.
 function initializeWalkInTimeOptions() {
     const select = document.getElementById('walkInTime');
@@ -229,6 +328,7 @@ function cancelWalkInForm() {
 
 function resetWalkInForm() {
     document.getElementById('walkInForm')?.reset();
+    updateGuidanceDatePickerLabel('walkInDate');
     document.getElementById('walkInReferredByGroup')?.classList.add('hidden');
     document.getElementById('walkInReferredBy')?.removeAttribute('required');
     document.getElementById('walkInFormError').textContent = '';
@@ -261,6 +361,13 @@ function setWalkInFieldError(fieldId, errorId, message) {
     if (field) {
         if (message) field.setAttribute('aria-invalid', 'true');
         else field.removeAttribute('aria-invalid');
+    }
+    if (fieldId === 'walkInDate') {
+        const dateButton = document.getElementById('walkInDatePicker');
+        if (dateButton) {
+            if (message) dateButton.setAttribute('aria-invalid', 'true');
+            else dateButton.removeAttribute('aria-invalid');
+        }
     }
 }
 
@@ -1616,6 +1723,7 @@ async function addUnavailableDate() {
         if (error) throw error;
 
         dateInput.value = '';
+        updateGuidanceDatePickerLabel('unavailableDate');
         await loadUnavailableDates();
         await loadAdminUnavailableDates();
         await loadAdminUnavailableTimes();
@@ -1700,6 +1808,7 @@ async function addUnavailableTime() {
         }
 
         dateInput.value = '';
+        updateGuidanceDatePickerLabel('unavailableTimeDate');
         timeSelect.value = '';
         await loadAdminUnavailableTimes();
         if (selectedDate === date) await loadBookedSlotsForDate(date);

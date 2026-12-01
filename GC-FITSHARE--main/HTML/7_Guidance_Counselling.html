@@ -120,14 +120,14 @@
 
                         <div class="time-selection">
                             <label for="sessionTime">Preferred Time</label>
-                            <select id="sessionTime" required disabled>
+                            <select id="sessionTime" class="guidance-select" required disabled>
                                 <option value="">Select a date first</option>
                             </select>
                         </div>
 
                         <div class="topic-selection">
                             <label for="sessionTopic">Topic / Reason for Visit</label>
-                            <select id="sessionTopic" required>
+                            <select id="sessionTopic" class="guidance-select" required>
                                 <option value="">Select a topic</option>
                                 <option value="academic">Academic Concerns</option>
                                 <option value="personal">Personal Issues</option>
@@ -252,7 +252,7 @@
                         <p class="form-hint">Block one time slot on a specific date (e.g. when the counsellor is in a meeting):</p>
                         <div class="date-picker">
                             <input type="date" id="unavailableTimeDate" min="">
-                            <select id="unavailableTimeSlot" class="time-slot-select">
+                            <select id="unavailableTimeSlot" class="time-slot-select guidance-select">
                                 <option value="">Select a time</option>
                                 <option value="09:00">9:00 AM - 10:00 AM</option>
                                 <option value="10:00">10:00 AM - 11:00 AM</option>
@@ -282,7 +282,7 @@
                                 </div>
                                 <div class="form-group">
                                     <label for="walkInTime">Time *</label>
-                                    <select id="walkInTime" required>
+                                    <select id="walkInTime" class="guidance-select" required>
                                         <option value="">Select a time slot</option>
                                     </select>
                                     <small class="walk-in-error" id="walkInTimeError"></small>

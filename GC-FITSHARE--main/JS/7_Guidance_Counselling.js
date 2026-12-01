@@ -149,6 +149,7 @@ function setupEventListeners() {
     document.getElementById('sessionDatePicker')?.addEventListener('click', () => {
         const calendar = document.getElementById('bookingCalendar');
         if (!calendar) return;
+        closeGuidanceSelectMenus();
         closeAuxiliaryDatePickers();
         const isOpening = calendar.classList.contains('hidden');
         calendar.classList.toggle('hidden', !isOpening);
@@ -157,11 +158,16 @@ function setupEventListeners() {
     });
     document.getElementById('bookingCalendar')?.addEventListener('click', event => event.stopPropagation());
     document.addEventListener('click', event => {
-        if (event.target.closest('.guidance-date-control')) return;
+        if (!event.target.closest('.guidance-select-custom')) closeGuidanceSelectMenus();
+        if (event.target.closest('.guidance-date-control')) {
+            closeGuidanceSelectMenus();
+            return;
+        }
         closeBookingCalendar();
         closeAuxiliaryDatePickers();
     });
     setupAuxiliaryDatePickers();
+    setupCustomGuidanceSelects();
 
     // Time selection
     document.getElementById('sessionTime')?.addEventListener('change', (e) => {
@@ -208,6 +214,220 @@ function setupEventListeners() {
         const m = document.getElementById('successModal');
         if (m) m.style.display = 'none';
     });
+}
+
+function setupCustomGuidanceSelects() {
+    document.querySelectorAll('.guidance-select-wrap').forEach(wrapper => {
+        const select = wrapper.querySelector('select.guidance-select');
+        if (!select || wrapper.classList.contains('guidance-select-custom')) return;
+
+        wrapper.classList.add('guidance-select-custom');
+        wrapper.dataset.selectId = select.id;
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.id = `${select.id}Picker`;
+        trigger.className = 'session-date-picker guidance-select-trigger';
+        trigger.setAttribute('role', 'combobox');
+        trigger.setAttribute('aria-haspopup', 'listbox');
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.setAttribute('aria-controls', `${select.id}Options`);
+        trigger.setAttribute('aria-required', String(select.required));
+
+        const value = document.createElement('span');
+        value.className = 'guidance-select-value';
+        const caret = document.createElement('span');
+        caret.className = 'session-date-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        caret.textContent = '▾';
+        trigger.append(value, caret);
+
+        const menu = document.createElement('div');
+        menu.className = 'guidance-select-menu hidden';
+        menu.id = `${select.id}Options`;
+        menu.setAttribute('role', 'listbox');
+        menu.setAttribute('aria-labelledby', trigger.id);
+
+        const label = document.querySelector(`label[for="${select.id}"]`);
+        if (label) {
+            label.htmlFor = trigger.id;
+        } else {
+            trigger.setAttribute('aria-label', select.getAttribute('aria-label') || select.options[0]?.textContent?.trim() || 'Choose an option');
+        }
+
+        wrapper.insertBefore(trigger, select);
+        wrapper.insertBefore(menu, select);
+        select.classList.add('guidance-select-source');
+        select.setAttribute('aria-hidden', 'true');
+        select.tabIndex = -1;
+
+        trigger.addEventListener('click', () => toggleGuidanceSelect(select));
+        trigger.addEventListener('keydown', event => handleGuidanceSelectTriggerKeydown(event, select));
+        select.addEventListener('change', () => syncGuidanceSelect(select));
+        if (typeof MutationObserver !== 'undefined') {
+            const observer = new MutationObserver(() => syncGuidanceSelect(select));
+            observer.observe(select, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['disabled', 'label', 'selected', 'value']
+            });
+        }
+        syncGuidanceSelect(select);
+    });
+}
+
+function syncGuidanceSelect(select) {
+    const wrapper = select.closest('.guidance-select-wrap');
+    const trigger = wrapper?.querySelector('.guidance-select-trigger');
+    const menu = wrapper?.querySelector('.guidance-select-menu');
+    if (!wrapper || !trigger || !menu) return;
+
+    const selectedOption = select.options[select.selectedIndex];
+    const currentValue = selectedOption?.textContent.trim() || '';
+    trigger.querySelector('.guidance-select-value').textContent = currentValue;
+    trigger.classList.toggle('is-placeholder', !select.value);
+    trigger.disabled = select.disabled;
+    trigger.setAttribute('aria-disabled', String(select.disabled));
+    trigger.setAttribute('aria-required', String(select.required));
+    menu.setAttribute('aria-labelledby', trigger.id);
+
+    const wasOpen = !menu.classList.contains('hidden');
+    const activeIndex = Number(trigger.dataset.activeOptionIndex);
+    menu.replaceChildren();
+    [...select.options].forEach((option, index) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.id = `${select.id}Option${index}`;
+        item.className = 'guidance-select-option';
+        item.dataset.optionIndex = String(index);
+        item.tabIndex = -1;
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(index === select.selectedIndex));
+        item.setAttribute('aria-disabled', String(option.disabled));
+        if (!option.value) item.dataset.placeholder = 'true';
+        item.disabled = option.disabled || select.disabled;
+        item.textContent = option.textContent.trim();
+        item.classList.toggle('selected', index === select.selectedIndex);
+        item.addEventListener('click', () => chooseGuidanceSelectOption(select, index));
+        item.addEventListener('keydown', event => handleGuidanceSelectOptionKeydown(event, select, index));
+        menu.appendChild(item);
+    });
+
+    if (select.disabled && wasOpen) closeGuidanceSelectMenus();
+    else if (wasOpen && Number.isInteger(activeIndex)) focusGuidanceSelectOption(select, activeIndex);
+}
+
+function toggleGuidanceSelect(select, keyboard = false, direction = 1) {
+    const wrapper = select.closest('.guidance-select-wrap');
+    const trigger = wrapper?.querySelector('.guidance-select-trigger');
+    const menu = wrapper?.querySelector('.guidance-select-menu');
+    if (!wrapper || !trigger || !menu || select.disabled) return;
+
+    if (!menu.classList.contains('hidden')) {
+        closeGuidanceSelectMenus();
+        return;
+    }
+
+    closeBookingCalendar();
+    closeAuxiliaryDatePickers();
+    closeGuidanceSelectMenus(wrapper);
+    menu.classList.remove('hidden');
+    trigger.setAttribute('aria-expanded', 'true');
+    const selectedIndex = select.selectedIndex;
+    const initialIndex = keyboard && direction < 0
+        ? [...select.options].map((_, index) => index).reverse().find(index => !select.options[index].disabled)
+        : selectedIndex;
+    if (keyboard) focusGuidanceSelectOption(select, initialIndex);
+}
+
+function closeGuidanceSelectMenus(exceptWrapper = null) {
+    document.querySelectorAll('.guidance-select-wrap.guidance-select-custom').forEach(wrapper => {
+        if (wrapper === exceptWrapper) return;
+        wrapper.querySelector('.guidance-select-menu')?.classList.add('hidden');
+        const trigger = wrapper.querySelector('.guidance-select-trigger');
+        trigger?.setAttribute('aria-expanded', 'false');
+        trigger?.removeAttribute('aria-activedescendant');
+        if (trigger) delete trigger.dataset.activeOptionIndex;
+    });
+}
+
+function focusGuidanceSelectOption(select, index, direction = 1) {
+    const wrapper = select.closest('.guidance-select-wrap');
+    const trigger = wrapper?.querySelector('.guidance-select-trigger');
+    const options = [...(wrapper?.querySelectorAll('.guidance-select-option:not(:disabled)') || [])];
+    if (!trigger || !options.length) return;
+    const selected = direction < 0
+        ? [...options].reverse().find(option => Number(option.dataset.optionIndex) <= index) || options[options.length - 1]
+        : options.find(option => Number(option.dataset.optionIndex) >= index) || options[0];
+    trigger.dataset.activeOptionIndex = selected.dataset.optionIndex;
+    trigger.setAttribute('aria-activedescendant', selected.id);
+    selected.focus();
+}
+
+function chooseGuidanceSelectOption(select, index) {
+    const option = select.options[index];
+    const trigger = select.closest('.guidance-select-wrap')?.querySelector('.guidance-select-trigger');
+    if (!option || option.disabled || select.disabled) return;
+    select.value = option.value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    syncGuidanceSelect(select);
+    closeGuidanceSelectMenus();
+    trigger?.focus();
+}
+
+function handleGuidanceSelectTriggerKeydown(event, select) {
+    const wrapper = select.closest('.guidance-select-wrap');
+    const menu = wrapper?.querySelector('.guidance-select-menu');
+    const trigger = wrapper?.querySelector('.guidance-select-trigger');
+    if (!menu || !trigger || select.disabled) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const direction = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1;
+        if (menu.classList.contains('hidden')) toggleGuidanceSelect(select, true, direction);
+        else {
+            const activeIndex = Number(trigger.dataset.activeOptionIndex);
+            if (event.key === 'Home') focusGuidanceSelectOption(select, 0, 1);
+            else if (event.key === 'End') focusGuidanceSelectOption(select, select.options.length - 1, -1);
+            else focusGuidanceSelectOption(select, activeIndex + direction, direction);
+        }
+    } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        if (menu.classList.contains('hidden')) toggleGuidanceSelect(select, true);
+        else {
+            const activeIndex = Number(trigger.dataset.activeOptionIndex);
+            if (Number.isInteger(activeIndex)) chooseGuidanceSelectOption(select, activeIndex);
+            else closeGuidanceSelectMenus();
+        }
+    } else if (event.key === 'Escape' && !menu.classList.contains('hidden')) {
+        event.preventDefault();
+        closeGuidanceSelectMenus();
+        trigger.focus();
+    }
+}
+
+function handleGuidanceSelectOptionKeydown(event, select, index) {
+    const trigger = select.closest('.guidance-select-wrap')?.querySelector('.guidance-select-trigger');
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        focusGuidanceSelectOption(select, index + direction, direction);
+    } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const targetIndex = event.key === 'Home'
+            ? 0
+            : select.options.length - 1;
+        focusGuidanceSelectOption(select, targetIndex, event.key === 'Home' ? 1 : -1);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        chooseGuidanceSelectOption(select, index);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeGuidanceSelectMenus();
+        trigger?.focus();
+    } else if (event.key === 'Tab') {
+        closeGuidanceSelectMenus();
+    }
 }
 
 function setupAuxiliaryDatePickers() {
@@ -328,6 +548,10 @@ function cancelWalkInForm() {
 
 function resetWalkInForm() {
     document.getElementById('walkInForm')?.reset();
+    ['walkInTime', 'walkInTopic'].forEach(id => {
+        const select = document.getElementById(id);
+        if (select) syncGuidanceSelect(select);
+    });
     updateGuidanceDatePickerLabel('walkInDate');
     document.getElementById('walkInReferredByGroup')?.classList.add('hidden');
     document.getElementById('walkInReferredBy')?.removeAttribute('required');
@@ -362,6 +586,11 @@ function setWalkInFieldError(fieldId, errorId, message) {
         if (message) field.setAttribute('aria-invalid', 'true');
         else field.removeAttribute('aria-invalid');
     }
+    const selectTrigger = document.querySelector(`.guidance-select-wrap[data-select-id="${fieldId}"] .guidance-select-trigger`);
+    if (selectTrigger) {
+        if (message) selectTrigger.setAttribute('aria-invalid', 'true');
+        else selectTrigger.removeAttribute('aria-invalid');
+    }
     if (fieldId === 'walkInDate') {
         const dateButton = document.getElementById('walkInDatePicker');
         if (dateButton) {
@@ -385,7 +614,7 @@ async function recordWalkInAppointment(event) {
     const requiredErrors = [
         ['walkInDate', 'walkInDateError', date ? '' : 'Select the date of the visit.'],
         ['walkInTime', 'walkInTimeError', time ? '' : 'Select a time slot.'],
-        ['walkInTopic', 'walkInTopicError', topic ? '' : 'Enter the topic or reason for the visit.']
+        ['walkInTopic', 'walkInTopicError', topic ? '' : 'Select the topic or reason for the visit.']
     ];
     requiredErrors.forEach(([fieldId, errorId, message]) => {
         setWalkInFieldError(fieldId, errorId, message);
@@ -686,6 +915,7 @@ function resetTimeSlotSelect() {
         opt.textContent = formatTimeSlot(t);
         select.appendChild(opt);
     });
+    syncGuidanceSelect(select);
     selectedTime = '';
     updateBookButton();
 }
@@ -1078,7 +1308,11 @@ async function scheduleSession() {
         closeBookingCalendar();
         selectedDate = null;
         resetTimeSlotSelect();
-        document.getElementById('sessionTopic').value = '';
+        const topicSelect = document.getElementById('sessionTopic');
+        if (topicSelect) {
+            topicSelect.value = '';
+            syncGuidanceSelect(topicSelect);
+        }
         document.getElementById('sessionNotes').value = '';
         const confirmBox = document.getElementById('bookingConfirm');
         if (confirmBox) confirmBox.checked = false;

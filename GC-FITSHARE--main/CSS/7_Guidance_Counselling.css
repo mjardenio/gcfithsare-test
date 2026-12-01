@@ -1266,8 +1266,9 @@ body.dark-mode {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 42px;
-    padding: 8px 14px;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 6px 14px;
     background: #fff;
     color: var(--primary-color);
     text-align: center;
@@ -1299,10 +1300,9 @@ body.dark-mode {
 
 .walk-in-referred-by {
     margin: 12px 0 0 !important;
-    padding: 14px;
-    border: 1px solid var(--primary-color);
-    border-radius: 8px;
-    background: var(--card-bg);
+    padding: 0;
+    border: 0;
+    background: transparent;
 }
 
 .walk-in-referred-by input {
@@ -1326,7 +1326,7 @@ body.dark-mode {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
-    margin-top: 24px;
+    margin-top: 36px;
     padding: 0 20px 6px;
 }
 

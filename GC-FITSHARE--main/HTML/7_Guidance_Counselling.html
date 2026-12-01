@@ -108,7 +108,7 @@
 
                         <div class="time-selection">
                             <label for="sessionTime">Preferred Time</label>
-                            <select id="sessionTime" class="time-slot-select" required>
+                            <select id="sessionTime" required>
                                 <option value="">Select a time slot</option>
                                 <option value="09:00">9:00 AM - 10:00 AM</option>
                                 <option value="10:00">10:00 AM - 11:00 AM</option>
@@ -216,7 +216,7 @@
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line><line x1="9" y1="16" x2="10" y2="16"></line><line x1="14" y1="16" x2="15" y2="16"></line></svg>
                         <span>Set Availability</span>
                     </button>
-                    <button class="tab-btn walk-in-trigger" type="button" id="openWalkInModal">
+                    <button class="tab-btn" data-tab="walk-in" type="button">
                         <span>Walk-in Appointments</span>
                     </button>
                     <button class="tab-btn" data-tab="audit">
@@ -263,6 +263,57 @@
                     </div>
                 </div>
 
+                <!-- Walk-in Appointment Tab -->
+                <div id="walk-inTab" class="tab-content">
+                    <div class="availability-form walk-in-form-container">
+                        <h3>Record Walk-in Appointment</h3>
+                        <p class="form-hint">Record an in-person visit to the Guidance Office.</p>
+                        <form id="walkInForm" novalidate>
+                            <div class="walk-in-fields">
+                                <div class="form-group">
+                                    <label for="walkInDate">Date *</label>
+                                    <input type="date" id="walkInDate" required>
+                                    <small class="walk-in-error" id="walkInDateError"></small>
+                                </div>
+                                <div class="form-group">
+                                    <label for="walkInTime">Time *</label>
+                                    <select id="walkInTime" required>
+                                        <option value="">Select a time slot</option>
+                                    </select>
+                                    <small class="walk-in-error" id="walkInTimeError"></small>
+                                </div>
+                                <div class="form-group walk-in-field-wide">
+                                    <label for="walkInTopic">Topic / Reason for Visit *</label>
+                                    <textarea id="walkInTopic" rows="2" maxlength="500" placeholder="Enter topic or reason for visit" required></textarea>
+                                    <small class="walk-in-error" id="walkInTopicError"></small>
+                                </div>
+                                <div class="form-group walk-in-field-wide">
+                                    <label for="walkInNotes">Additional Notes</label>
+                                    <textarea id="walkInNotes" rows="3" maxlength="2000" placeholder="Enter additional notes (optional)"></textarea>
+                                </div>
+                                <fieldset class="form-group walk-in-referral walk-in-field-wide">
+                                    <legend>Walk-in type *</legend>
+                                    <div class="walk-in-type-options" role="radiogroup" aria-label="Walk-in type">
+                                        <label class="walk-in-segment"><input type="radio" name="walkInReferralType" value="self_referred" required checked><span>Self-referred</span></label>
+                                        <label class="walk-in-segment"><input type="radio" name="walkInReferralType" value="referred" required><span>Referred</span></label>
+                                    </div>
+                                    <small class="walk-in-error" id="walkInReferralTypeError"></small>
+                                    <div class="form-group walk-in-referred-by hidden" id="walkInReferredByGroup">
+                                        <label for="walkInReferredBy">Referred By *</label>
+                                        <input type="text" id="walkInReferredBy" maxlength="200" placeholder="Referred by">
+                                        <small class="walk-in-error" id="walkInReferredByError"></small>
+                                    </div>
+                                </fieldset>
+                            </div>
+                            <p class="walk-in-form-error" id="walkInFormError" role="alert"></p>
+                            <div class="walk-in-actions">
+                                <button type="button" class="btn-secondary" id="cancelWalkInBtn">Cancel</button>
+                                <button type="submit" class="btn-primary" id="recordWalkInBtn">Record</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
                 <!-- Audit Log Tab -->
                 <div id="auditTab" class="tab-content">
                     <div class="availability-form">
@@ -276,57 +327,6 @@
             </div>
         </div>
     </main>
-</div>
-
-<!-- Admin Walk-in Appointment Modal -->
-<div id="walkInModal" class="modal" aria-hidden="true">
-    <div class="modal-content walk-in-modal" role="dialog" aria-modal="true" aria-labelledby="walkInModalTitle">
-        <div class="modal-header">
-            <h2 id="walkInModalTitle">Record Walk-in Appointment</h2>
-            <button type="button" class="close-modal" id="closeWalkInModal" aria-label="Close">&times;</button>
-        </div>
-        <form id="walkInForm" novalidate>
-            <div class="modal-body walk-in-form">
-                <div class="form-group">
-                    <label for="walkInDate">Date *</label>
-                    <input type="date" id="walkInDate" required>
-                    <small class="walk-in-error" id="walkInDateError"></small>
-                </div>
-                <div class="form-group">
-                    <label for="walkInTime">Time *</label>
-                    <select id="walkInTime" class="time-slot-select" required>
-                        <option value="">Select a time slot</option>
-                    </select>
-                    <small class="walk-in-error" id="walkInTimeError"></small>
-                </div>
-                <div class="form-group">
-                    <label for="walkInTopic">Topic / Reason for Visit *</label>
-                    <textarea id="walkInTopic" rows="2" maxlength="500" placeholder="Enter topic or reason for visit" required></textarea>
-                    <small class="walk-in-error" id="walkInTopicError"></small>
-                </div>
-                <div class="form-group">
-                    <label for="walkInNotes">Additional Notes</label>
-                    <textarea id="walkInNotes" rows="3" maxlength="2000" placeholder="Enter additional notes (optional)"></textarea>
-                </div>
-                <fieldset class="form-group walk-in-referral">
-                    <legend>Walk-in type *</legend>
-                    <label class="walk-in-radio"><input type="radio" name="walkInReferralType" value="self_referred" required> Self-referred</label>
-                    <label class="walk-in-radio"><input type="radio" name="walkInReferralType" value="referred" required> Referred</label>
-                    <small class="walk-in-error" id="walkInReferralTypeError"></small>
-                    <div class="form-group walk-in-referred-by hidden" id="walkInReferredByGroup">
-                        <label for="walkInReferredBy">Referred By *</label>
-                        <input type="text" id="walkInReferredBy" maxlength="200" placeholder="Referred by">
-                        <small class="walk-in-error" id="walkInReferredByError"></small>
-                    </div>
-                </fieldset>
-                <p class="walk-in-form-error" id="walkInFormError" role="alert"></p>
-            </div>
-            <div class="modal-actions walk-in-actions">
-                <button type="button" class="btn-secondary" id="cancelWalkInBtn">Cancel</button>
-                <button type="submit" class="btn-primary" id="recordWalkInBtn">Record</button>
-            </div>
-        </form>
-    </div>
 </div>
 
 <!-- Success Modal -->

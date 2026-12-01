@@ -102,21 +102,26 @@
                         <p class="form-hint">Choose a date that works best for you. Sessions are available Monday through Friday.</p>
 
                         <div class="date-selection">
-                            <label for="sessionDate">Preferred Date</label>
-                            <input type="date" id="sessionDate" min="" required>
+                            <span class="date-selection-label">Preferred Date</span>
+                            <input type="hidden" id="sessionDate">
+                            <button type="button" id="sessionDatePicker" class="session-date-picker" aria-haspopup="dialog" aria-expanded="false" aria-controls="bookingCalendar">
+                                <span id="sessionDateLabel">Choose a date</span>
+                                <span class="session-date-caret" aria-hidden="true">▾</span>
+                            </button>
+                            <div class="booking-calendar hidden" id="bookingCalendar" role="dialog" aria-label="Choose an appointment date">
+                                <div class="booking-calendar-header">
+                                    <button type="button" id="prevMonth" aria-label="Previous month">‹</button>
+                                    <strong id="monthYear"></strong>
+                                    <button type="button" id="nextMonth" aria-label="Next month">›</button>
+                                </div>
+                                <div class="booking-calendar-grid" id="calendarGrid" role="grid"></div>
+                            </div>
                         </div>
 
                         <div class="time-selection">
                             <label for="sessionTime">Preferred Time</label>
-                            <select id="sessionTime" required>
-                                <option value="">Select a time slot</option>
-                                <option value="09:00">9:00 AM - 10:00 AM</option>
-                                <option value="10:00">10:00 AM - 11:00 AM</option>
-                                <option value="11:00">11:00 AM - 12:00 PM</option>
-                                <option value="13:00">1:00 PM - 2:00 PM</option>
-                                <option value="14:00">2:00 PM - 3:00 PM</option>
-                                <option value="15:00">3:00 PM - 4:00 PM</option>
-                                <option value="16:00">4:00 PM - 5:00 PM</option>
+                            <select id="sessionTime" required disabled>
+                                <option value="">Select a date first</option>
                             </select>
                         </div>
 
@@ -145,7 +150,7 @@
                             </label>
                         </div>
 
-                        <button type="button" class="schedule-btn" id="scheduleBtn">Schedule Session</button>
+                        <button type="button" class="schedule-btn" id="scheduleBtn" disabled>Schedule Session</button>
                     </div>
 
                     <div class="info-section">

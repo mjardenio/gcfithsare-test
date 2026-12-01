@@ -1118,9 +1118,13 @@ body.dark-mode {
 #unavailableTimeSlot {
     box-sizing: border-box;
     min-width: 190px;
-    padding: 10px 16px;
+    padding: 10px 48px 10px 16px;
     color: var(--primary-color);
     background-color: #fff;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%231dd1a1' d='M1 1l5 5 5-5' stroke='%231dd1a1' stroke-width='1.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 16px center;
+    appearance: none;
     border: 1px solid var(--primary-color);
     border-radius: 8px;
     font: inherit;
@@ -1131,13 +1135,12 @@ body.dark-mode {
 }
 
 #unavailableTimeSlot option {
-    color: var(--primary-color);
+    color: #000;
     background-color: #fff;
 }
 
 #unavailableTimeSlot:hover {
-    background-color: var(--primary-color);
-    color: #fff;
+    border-color: var(--primary-color);
 }
 
 #unavailableTimeSlot:focus-visible {
@@ -1239,6 +1242,7 @@ body.dark-mode {
 .walk-in-type-options {
     display: grid;
     grid-template-columns: 1fr 1fr;
+    max-width: 560px;
     overflow: hidden;
     border: 1px solid var(--primary-color);
     border-radius: 999px;
@@ -1322,7 +1326,8 @@ body.dark-mode {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
-    padding: 0 20px 20px;
+    margin-top: 24px;
+    padding: 0 20px 6px;
 }
 
 .walk-in-actions button:disabled {

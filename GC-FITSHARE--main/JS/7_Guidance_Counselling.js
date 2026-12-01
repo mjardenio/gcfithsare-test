@@ -177,12 +177,7 @@ function setupEventListeners() {
     // Block a specific time slot (admin)
     document.getElementById('addUnavailableTime')?.addEventListener('click', addUnavailableTime);
 
-    document.getElementById('openWalkInModal')?.addEventListener('click', openWalkInModal);
-    document.getElementById('closeWalkInModal')?.addEventListener('click', closeWalkInModal);
-    document.getElementById('cancelWalkInBtn')?.addEventListener('click', closeWalkInModal);
-    document.getElementById('walkInModal')?.addEventListener('click', (event) => {
-        if (event.target.id === 'walkInModal') closeWalkInModal();
-    });
+    document.getElementById('cancelWalkInBtn')?.addEventListener('click', cancelWalkInForm);
     document.getElementById('walkInForm')?.addEventListener('submit', recordWalkInAppointment);
     document.querySelectorAll('input[name="walkInReferralType"]').forEach(radio => {
         radio.addEventListener('change', updateWalkInReferralFields);
@@ -215,22 +210,10 @@ function initializeWalkInTimeOptions() {
     if (dateInput) dateInput.max = new Date().toLocaleDateString('en-CA');
 }
 
-function openWalkInModal() {
-    if (!isAdmin) return;
-    const modal = document.getElementById('walkInModal');
-    if (!modal) return;
-    resetWalkInForm();
-    modal.classList.add('active');
-    modal.setAttribute('aria-hidden', 'false');
-    document.getElementById('walkInDate')?.focus();
-}
-
-function closeWalkInModal() {
+function cancelWalkInForm() {
     if (isRecordingWalkIn) return;
-    const modal = document.getElementById('walkInModal');
-    modal?.classList.remove('active');
-    modal?.setAttribute('aria-hidden', 'true');
     resetWalkInForm();
+    switchTab('bookings');
 }
 
 function resetWalkInForm() {
@@ -240,6 +223,7 @@ function resetWalkInForm() {
     document.getElementById('walkInFormError').textContent = '';
     document.querySelectorAll('.walk-in-error').forEach(error => { error.textContent = ''; });
     document.querySelectorAll('#walkInForm [aria-invalid="true"]').forEach(field => field.removeAttribute('aria-invalid'));
+    updateWalkInReferralFields();
 }
 
 function updateWalkInReferralFields() {
@@ -301,12 +285,10 @@ async function recordWalkInAppointment(event) {
 
     const recordButton = document.getElementById('recordWalkInBtn');
     const cancelButton = document.getElementById('cancelWalkInBtn');
-    const closeButton = document.getElementById('closeWalkInModal');
     isRecordingWalkIn = true;
     recordButton.disabled = true;
     recordButton.textContent = 'Recording…';
     cancelButton.disabled = true;
-    closeButton.disabled = true;
     try {
         const { error } = await supabase.rpc('gcfs_record_walk_in_appointment', {
             p_session_date: date,
@@ -318,22 +300,23 @@ async function recordWalkInAppointment(event) {
         });
         if (error) throw error;
 
-        document.getElementById('walkInModal').classList.remove('active');
-        document.getElementById('walkInModal').setAttribute('aria-hidden', 'true');
         resetWalkInForm();
         CustomAlert.show('Walk-in recorded', 'The walk-in appointment was added to All Bookings and the Audit Log.', 'success');
-        await Promise.all([loadAdminBookings(), loadAuditLog()]);
+        switchTab('bookings');
+        await loadAuditLog();
     } catch (error) {
         console.error('Error recording walk-in appointment:', error);
-        formError.textContent = error?.message?.includes('already booked')
+        const errorText = String(error?.message || '');
+        formError.textContent = errorText.toLowerCase().includes('already booked')
             ? 'That date and time already has an active booking. Choose another timeslot.'
-            : 'Could not record the walk-in. Please check the details and try again.';
+            : ['PGRST202', '42883'].includes(String(error?.code || '')) || /gcfs_record_walk_in_appointment/i.test(errorText)
+                ? 'Walk-in recording is not enabled in the database yet. Apply the counselling walk-in migration, then try again.'
+                : 'Could not record the walk-in. Please check the details and try again.';
     } finally {
         isRecordingWalkIn = false;
         recordButton.disabled = false;
         recordButton.textContent = 'Record';
         cancelButton.disabled = false;
-        closeButton.disabled = false;
     }
 }
 
@@ -833,10 +816,22 @@ async function scheduleSession() {
             created_at: new Date().toISOString()
         };
 
-        const { data, error } = await supabase
+        let { data, error } = await supabase
             .from('counselling_bookings')
             .insert([sessionData])
             .select();
+
+        // Keep online booking available on deployments awaiting the source
+        // migration or a refreshed PostgREST schema cache.
+        if (error && /appointment_source/i.test(String(error.message || '')) &&
+            ['42703', 'PGRST204'].includes(String(error.code || ''))) {
+            const legacySessionData = { ...sessionData };
+            delete legacySessionData.appointment_source;
+            ({ data, error } = await supabase
+                .from('counselling_bookings')
+                .insert([legacySessionData])
+                .select());
+        }
 
         if (error) throw error;
 
@@ -1148,12 +1143,30 @@ async function loadAdminBookings() {
             .from('counselling_bookings')
             .select(`
                 *,
-                user:users!counselling_bookings_user_id_fkey(full_name, username),
-                recorder:users!counselling_bookings_recorded_by_fkey(full_name, username)
+                user:users!counselling_bookings_user_id_fkey(full_name, username)
             `)
             .order('session_date', { ascending: false });
 
         if (error) throw error;
+
+        const recorderIds = [...new Set((bookings || []).map(booking => booking.recorded_by).filter(Boolean))];
+        if (recorderIds.length) {
+            try {
+                const { data: recorders } = await supabase
+                    .from('users')
+                    .select('id, full_name, username')
+                    .in('id', recorderIds);
+                const recorderById = new Map((recorders || []).map(user => [
+                    user.id,
+                    user.full_name || user.username || 'Administrator'
+                ]));
+                bookings.forEach(booking => {
+                    booking.recorded_by_name = recorderById.get(booking.recorded_by) || 'Administrator';
+                });
+            } catch (recorderError) {
+                console.warn('Could not load walk-in recorder names:', recorderError);
+            }
+        }
 
         const bookingsList = document.getElementById('bookingsList');
         
@@ -1212,7 +1225,7 @@ async function loadAdminBookings() {
                         <div class="booking-badges">${sourceBadge}<span class="status-badge ${statusClass}">${escapeHtml(stLabel)}</span></div>
                     </div>
                     <div class="booking-details">
-                        ${isWalkIn ? `<p><strong>Recorded by:</strong> ${escapeHtml(booking.recorder?.full_name || booking.recorder?.username || 'Administrator')}</p>
+                        ${isWalkIn ? `<p><strong>Recorded by:</strong> ${escapeHtml(booking.recorded_by_name || 'Administrator')}</p>
                         <p><strong>Referral type:</strong> ${referralLabel}</p>
                         ${booking.referral_type === 'referred' && booking.referred_by ? `<p><strong>Referred by:</strong> ${escapeHtml(booking.referred_by)}</p>` : ''}` : `<p><strong>Username:</strong> ${escapeHtml(booking.user?.username ? '@' + String(booking.user.username).replace(/^@+/, '') : 'Username not set')}</p>`}
                         <p><strong>Date:</strong> ${escapeHtml(formattedDate)}</p>

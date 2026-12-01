@@ -1,7 +1,7 @@
 /**
  * Guidance Counselling Scheduling Module
  * Handles appointment booking for users and management for admins 
- */ 
+ */  
 
 let supabase;
 let currentUser = null;
@@ -997,7 +997,7 @@ async function loadAdminBookings() {
             .from('counselling_bookings')
             .select(`
                 *,
-                user:users!counselling_bookings_user_id_fkey(full_name, email, username)
+                user:users!counselling_bookings_user_id_fkey(full_name, username)
             `)
             .order('session_date', { ascending: false });
 
@@ -1049,7 +1049,7 @@ async function loadAdminBookings() {
                         <span class="status-badge ${statusClass}">${stLabel}</span>
                     </div>
                     <div class="booking-details">
-                        <p><strong>Email:</strong> ${booking.user?.email || 'N/A'}</p>
+                        <p><strong>Username:</strong> ${escapeHtml(booking.user?.username ? '@' + String(booking.user.username).replace(/^@+/, '') : 'Username not set')}</p>
                         <p><strong>Date:</strong> ${formattedDate}</p>
                         <p><strong>Time:</strong> ${formatTime(booking.time_slot)}</p>
                         <p><strong>Topic:</strong> ${booking.topic}</p>
@@ -1090,7 +1090,7 @@ async function copyBookingDetails(bookingId) {
     const text = [
         'GC FitShare — Counselling Booking',
         `Student: ${booking.user?.full_name || booking.user?.username || 'Unknown'}`,
-        `Email: ${booking.user?.email || 'N/A'}`,
+        `Username: ${booking.user?.username ? '@' + String(booking.user.username).replace(/^@+/, '') : 'Username not set'}`,
         `Date: ${date}`,
         `Time: ${formatTime(booking.time_slot)}`,
         `Topic: ${booking.topic}`,

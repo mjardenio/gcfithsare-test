@@ -3,7 +3,7 @@
 1. Login and link your project:
 
 ```bash
-supabase login
+supabase login 
 supabase link --project-ref sjhpalnvneposzilyfux
 ```
 
@@ -20,7 +20,7 @@ supabase secrets set OPENAI_MODEL=gpt-4o-mini
 
 Note: Gemini model IDs change over time. If moderation returns HTTP 404, update `GEMINI_MODEL` (and the default in `index.ts`) to the model name Google recommends in the error message.
 
-3. Apply the post moderation migration from `supabase/migrations/202611300003_ai_post_auto_approval.sql` in the Supabase SQL Editor before deploying. It adds the retry key and admin-visible AI review details, prevents ordinary clients from publishing unreviewed posts, and keeps unpublished posts visible only to their author and administrators.
+3. Apply the post moderation migration `202611300003_ai_post_auto_approval.sql` and comment moderation migration `202611300004_rule_based_comment_moderation.sql` from `supabase/migrations/` in the Supabase SQL Editor before deploying. The post migration adds retry tracking and publication safeguards. The comment migration routes browser comment inserts through this Edge Function.
 
 4. Deploy function:
 
@@ -28,6 +28,6 @@ Note: Gemini model IDs change over time. If moderation returns HTTP 404, update 
 supabase functions deploy moderate-content
 ```
 
-5. Test from app by creating a post or reposting from Main Feed. Both submit through this function; AI-passed content is published by the server, while flagged or uncertain results enter the existing pending admin queue. If all configured AI providers fail, no post is created.
+5. Test from app by creating a post or reposting from Main Feed and by submitting a comment/reply from Main Feed or a profile. Posts and reposts use the existing AI providers; comments use the private rule-based filter and do not call AI. AI-passed posts are published by the server, flagged or uncertain posts enter the admin queue, and AI provider failures do not publish posts.
 
 The function uses Supabase's project URL, anon key, and service-role secret from its Edge Function environment. Never place the service-role secret in frontend code.

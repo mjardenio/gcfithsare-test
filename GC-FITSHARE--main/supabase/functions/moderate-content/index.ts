@@ -2,7 +2,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 
 type ModerationResult = {
-  approved: boolean;
+  approved: boolean; 
   reason: string;
   flags: string[];
   source: string;
@@ -42,28 +42,112 @@ Hashtags: ${hashtags.length ? hashtags.join(" ") : "(none)"}
 `;
 
 /**
- * Comments: ONLY vulgar / profanity / explicit sexual language / insulting epithets.
- * Do not apply post-level rules (spam, wellness fit, harassment tone without slurs, links, etc.).
+ * Rule-based comment moderation. Kept in the Edge Function so the dictionary
+ * and matching logic are not shipped in the frontend bundle.
  */
-const commentModerationPrompt = (body: string) => `
-You filter COMMENT text for GC FitShare. Respond ONLY with valid JSON:
-{
-  "approved": true or false,
-  "reason": "short reason if rejected, empty string if approved",
-  "flags": ["list", "of", "issues"] or []
+const COMMENT_BLOCKED_TERMS = [
+  // English profanity and common spellings.
+  "fuck", "fucking", "fucked", "fucker", "fuckers", "motherfucker", "motherfucking",
+  "shit", "shitty", "bullshit", "horseshit", "shithead", "bitch", "bitches", "bitching",
+  "asshole", "assholes", "bastard", "bastards", "dick", "dickhead", "dicks", "cock",
+  "cocksucker", "cunt", "cunts", "piss", "pissed", "pussy", "pussies", "whore", "whores",
+  "slut", "sluts", "twat", "wanker", "wankers", "motherless", "dumbass", "jackass",
+  "dipshit", "bullshitting", "fag", "faggot", "fags", "dyke", "tranny", "nigger", "nigga",
+  "kike", "chink", "spic", "wetback", "coon", "raghead", "towelhead", "retard", "retarded",
+  "idiot", "stupid", "moron", "imbecile", "dumb", "braindead",
+  // Filipino, Tagalog, and common Taglish spellings.
+  "gago", "gaga", "gaguhan", "putangina", "putanginamo", "putangina mo", "tangina",
+  "tanginamo", "tangina mo", "tanginanyo", "tangina nyo", "puta", "putang ina", "pakyu",
+  "pak you", "ulol", "tarantado", "tarantada", "leche", "lecheng", "letse", "lintik",
+  "bwisit", "buwisit", "punyeta", "pakshet", "pakshit", "kupal", "hinayupak", "hayup",
+  "hayop ka", "animal ka", "bobo", "tanga", "engot", "inutil", "ogag", "yawa", "bilat",
+  "pekpek", "burat", "titi", "kantot", "iyot", "libog", "malibog", "jakol", "hindot",
+  "tite", "puke", "puki", "tae", "shet", "syet", "shuta", "shunga", "gunggong",
+  "unggoy", "bwesit", "bwakanangina", "amputa", "ampota", "potaena", "potangina", "ass",
+  // Frequently used disguised or abbreviated spellings after normalization.
+  "phuck", "phuk", "fuk", "fck", "sht", "shyt", "b1tch", "fucc", "fack", "g4go",
+];
+
+const COMMENT_BLOCKED_PHRASES = [
+  "kill yourself", "go kill yourself", "go die", "you should die", "i will kill you",
+  "i am going to kill you", "papatayin kita", "papatayin ka", "sasaktan kita", "rape you",
+  "i will rape you", "send nudes", "send me nudes", "show me your body",
+];
+
+const COMMENT_CREDENTIAL_REQUEST_PATTERNS = [
+  /\b(?:send|share|give|enter|provide|type|confirm|verify)\b[\s\S]{0,70}\b(?:password|passcode|otp|one[\s-]?time code|verification code|login credentials|bank details|recovery phrase)\b/i,
+  /\b(?:password|passcode|otp|one[\s-]?time code|verification code|login credentials|bank details|recovery phrase)\b[\s\S]{0,70}\b(?:send|share|give|enter|provide|type|confirm|verify)\b/i,
+];
+
+const COMMENT_CREDENTIAL_SAFETY_WARNING = /\b(?:never|don't|do not|avoid|never ever)\b[\s\S]{0,50}\b(?:send|share|give|enter|provide|type)\b[\s\S]{0,50}\b(?:password|passcode|otp|one[\s-]?time code|verification code|login credentials|bank details|recovery phrase)\b/i;
+
+const COMMENT_SCAM_PATTERNS = [
+  /\b(?:guaranteed|easy|instant|fast)\s+(?:money|cash|income|profit)\b/i,
+  /\b(?:claim|collect|unlock)\s+(?:your\s+)?(?:free\s+)?(?:prize|reward|cash|giveaway)\b/i,
+  /\b(?:dm|message|contact)\s+(?:me|us)\b[\s\S]{0,60}\b(?:telegram|whatsapp|crypto|investment|loan)\b/i,
+  /\b(?:verify|secure|restore)\s+your\s+account\b[\s\S]{0,100}(?:https?:\/\/|www\.)/i,
+  /(?:https?:\/\/|www\.)[^\s]{1,180}[\s\S]{0,80}\b(?:password|otp|verification code|bank details|recovery phrase)\b/i,
+];
+
+const COMMENT_PROMOTION_PATTERNS = [
+  /\b(?:buy|order|subscribe)\s+(?:now|today)\b/i,
+  /\b(?:dm|message|contact)\s+(?:me|us)\b[\s\S]{0,60}\b(?:buy|order|promo|discount|investment|loan)\b/i,
+  /\b(?:earn|make)\s+(?:money|cash|income)\s+(?:fast|daily|guaranteed)\b/i,
+];
+
+const COMMENT_HOMOGLYPHS: Record<string, string> = {
+  "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
+  "і": "i", "ј": "j", "к": "k", "м": "m", "т": "t", "в": "b", "н": "h",
+  "α": "a", "ε": "e", "ι": "i", "ο": "o", "ρ": "p", "τ": "t", "χ": "x",
+};
+
+const COMMENT_LEET_EQUIVALENTS: Record<string, string> = {
+  a: "a4@", e: "e3", i: "i1!|", o: "o0", s: "s5$", t: "t7+", b: "b8", g: "g9",
+};
+
+function normalizeCommentText(value: unknown): string {
+  return String(value ?? "")
+    .normalize("NFKC")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[аерсхуіјктмнвαειορτχ]/gu, (char) => COMMENT_HOMOGLYPHS[char] || char)
+    .replace(/[\u200B-\u200D\uFEFF]/g, "");
 }
 
-Reject (approved=false) if the comment contains ANY of:
-- Profanity / vulgar / obscene words in English OR Filipino/Tagalog (examples: fuck, shit, bitch, asshole, gago, putangina, tangina, ulol, tarantado, lecheng, punyeta)
-- Insults used as name-calling (examples: idiot, stupid, moron, dumbass, bobo, tanga)
-- Sexually explicit / graphic sexual wording
-- Common abusive slurs or epithets
+function commentTermCharacterPattern(char: string): string {
+  const equivalents = COMMENT_LEET_EQUIVALENTS[char] || char;
+  return `[${equivalents.replace(/[\\\]^\-]/g, "\\$&")}]`;
+}
 
-Always approve clean disagreement, criticism, emoji, typos, and non-obscene slang.
+function buildCommentTermPattern(term: string, isPhrase = false): RegExp {
+  const fragments = term.split(/\s+/).filter(Boolean).map((word) =>
+    [...word].map((char) => `${commentTermCharacterPattern(char)}+`).join("[\\s\\W_]*")
+  );
+  const body = fragments.join(isPhrase ? "[\\s\\W]+" : "[\\s\\W]*");
+  return new RegExp(`(?:^|[^a-z0-9])${body}(?=$|[^a-z0-9])`, "i");
+}
 
-Comment text:
-${body || "(empty)"}
-`;
+const COMMENT_TERM_PATTERNS = COMMENT_BLOCKED_TERMS.map((term) => buildCommentTermPattern(term));
+const COMMENT_PHRASE_PATTERNS = COMMENT_BLOCKED_PHRASES.map((term) => buildCommentTermPattern(term, true));
+
+function moderateCommentContent(value: unknown) {
+  const text = normalizeCommentText(value);
+  if (!text.trim()) return { blocked: true, category: "empty" };
+  if (COMMENT_TERM_PATTERNS.some((pattern) => pattern.test(text))) return { blocked: true, category: "prohibited_language" };
+  if (COMMENT_PHRASE_PATTERNS.some((pattern) => pattern.test(text))) return { blocked: true, category: "threat_or_harassment" };
+  const credentialRequest = COMMENT_CREDENTIAL_REQUEST_PATTERNS.some((pattern) => pattern.test(text));
+  if ((credentialRequest && !COMMENT_CREDENTIAL_SAFETY_WARNING.test(text)) ||
+      COMMENT_SCAM_PATTERNS.some((pattern) => pattern.test(text))) {
+    return { blocked: true, category: "scam_or_phishing" };
+  }
+  return { blocked: false, category: null };
+}
+
+function isPromotionalComment(value: unknown): boolean {
+  const text = normalizeCommentText(value);
+  return COMMENT_PROMOTION_PATTERNS.some((pattern) => pattern.test(text));
+}
 
 /** Fast local blocklist so obvious insults still get blocked when AI is down. */
 const PROFANITY_PATTERNS: RegExp[] = [
@@ -114,16 +198,19 @@ async function tryGemini(prompt: string): Promise<ModerationResult> {
   const preferred = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const models = Array.from(new Set([preferred, "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.5-flash"]));
   const errors: string[] = [];
+  const deadline = Date.now() + 20_000;
 
   for (const model of models) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
     for (let attempt = 1; attempt <= 2; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error("Gemini moderation deadline exceeded");
       try {
         const res = await fetch(`${endpoint}?key=${apiKey}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(AI_FETCH_TIMEOUT_MS),
+          signal: AbortSignal.timeout(Math.min(AI_FETCH_TIMEOUT_MS, remaining)),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
@@ -288,6 +375,16 @@ async function runAIProviders(prompt: string): Promise<ModerationResult> {
   }
 }
 
+// A provider outage is not a content violation. Save for human review instead.
+async function reviewPostForSubmission(title: string, body: string, hashtags: string[]): Promise<ModerationResult> {
+  try {
+    return await runAIProviders(moderationPrompt(title, body, hashtags));
+  } catch (error) {
+    if (!(error as Error & { providerErrors?: string[] })?.providerErrors) throw error;
+    return { approved: false, reason: "AI moderation is temporarily unavailable. Waiting for Admin Approval.", flags: ["ai_unavailable"], source: "admin-fallback" };
+  }
+}
+
 function getServiceConfiguration() {
   const projectUrl = Deno.env.get("SUPABASE_URL");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
@@ -325,6 +422,137 @@ async function serviceRest(path: string, init: RequestInit = {}) {
     },
     signal: AbortSignal.timeout(10_000),
   });
+}
+
+async function hasRepeatedPromotionalComment(userId: string, text: string): Promise<boolean> {
+  if (!isPromotionalComment(text)) return false;
+  const query = new URLSearchParams({
+    select: "body,created_at",
+    user_id: `eq.${userId}`,
+    created_at: `gte.${new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()}`,
+    order: "created_at.desc",
+    limit: "40",
+  });
+  try {
+    const response = await serviceRest(`comments?${query.toString()}`);
+    if (!response.ok) return false;
+    const rows = await response.json();
+    return Array.isArray(rows) && rows.some((row) => normalizeCommentText(row?.body) === normalizeCommentText(text));
+  } catch {
+    // This is a supplemental repeat check. Core language/scam checks still run.
+    return false;
+  }
+}
+
+async function handleCommentSubmission(req: Request, payload: Record<string, unknown>) {
+  let auth: { user: Record<string, unknown>; projectUrl: string; anonKey: string; token: string };
+  try {
+    auth = await authenticateSubmission(req);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Authentication required" || message === "Invalid session") {
+      return jsonResponse({ error: "Please sign in again before commenting." }, 401);
+    }
+    console.error("Comment authentication service unavailable:", message);
+    return jsonResponse({ error: "Comment submission is temporarily unavailable. Please retry shortly." }, 503);
+  }
+
+  const userId = String(auth.user.id);
+  const postId = payload.postId;
+  const parentCommentId = payload.parentCommentId == null || payload.parentCommentId === ""
+    ? null
+    : payload.parentCommentId;
+  const body = typeof payload.body === "string" ? payload.body.trim() : "";
+  if (!uuidIsValid(postId) || (parentCommentId != null && !uuidIsValid(parentCommentId)) || !body || body.length > 500) {
+    return jsonResponse({ error: "Please check your comment and try again.", code: "COMMENT_INVALID_INPUT" }, 400);
+  }
+
+  try {
+    const profileQuery = new URLSearchParams({ select: "is_suspended,suspended_until", id: `eq.${userId}`, limit: "1" });
+    let profileResponse = await serviceRest(`users?${profileQuery.toString()}`);
+    if (!profileResponse.ok) {
+      const legacyQuery = new URLSearchParams({ select: "is_suspended", id: `eq.${userId}`, limit: "1" });
+      profileResponse = await serviceRest(`users?${legacyQuery.toString()}`);
+    }
+    if (!profileResponse.ok) throw new Error("Could not verify posting permissions");
+    const profiles = await profileResponse.json();
+    const profile = Array.isArray(profiles) ? profiles[0] : null;
+    if (!profile) return jsonResponse({ error: "Your profile could not be verified. Please refresh and try again." }, 403);
+    if (profile.is_suspended) {
+      const expiry = profile.suspended_until ? Date.parse(String(profile.suspended_until)) : NaN;
+      if (!Number.isFinite(expiry) || expiry > Date.now()) {
+        return jsonResponse({ error: "Your account is currently restricted from commenting." }, 403);
+      }
+    }
+
+    const postQuery = new URLSearchParams({ select: "id", id: `eq.${postId}`, status: "eq.published", limit: "1" });
+    const postResponse = await authenticatedRest(auth, `posts?${postQuery.toString()}`);
+    if (!postResponse.ok) throw new Error("Could not verify the post");
+    const posts = await postResponse.json();
+    if (!Array.isArray(posts) || !posts.length) {
+      return jsonResponse({ error: "That post is no longer available for comments." }, 404);
+    }
+
+    if (parentCommentId) {
+      const parentQuery = new URLSearchParams({
+        select: "id,post_id,user_id,is_deleted",
+        id: `eq.${parentCommentId}`,
+        post_id: `eq.${postId}`,
+        is_deleted: "eq.false",
+        limit: "1",
+      });
+      const parentResponse = await authenticatedRest(auth, `comments?${parentQuery.toString()}`);
+      if (!parentResponse.ok) throw new Error("Could not verify the reply target");
+      const parents = await parentResponse.json();
+      if (!Array.isArray(parents) || !parents.length) {
+        return jsonResponse({ error: "The comment you are replying to is no longer available." }, 400);
+      }
+    }
+
+    const moderation = moderateCommentContent(body);
+    if (moderation.blocked) {
+      return jsonResponse({
+        error: "Your comment contains inappropriate or prohibited language. Please revise it before submitting.",
+        code: "COMMENT_CONTENT_REJECTED",
+      }, 422);
+    }
+    if (await hasRepeatedPromotionalComment(userId, body)) {
+      return jsonResponse({
+        error: "This promotional comment appears to be repeated spam. Please revise it before submitting.",
+        code: "COMMENT_CONTENT_REJECTED",
+      }, 422);
+    }
+
+    const commentRow: Record<string, unknown> = { post_id: postId, user_id: userId, body };
+    if (parentCommentId) commentRow.parent_comment_id = parentCommentId;
+    let insertResponse = await serviceRest("comments?select=id,post_id,user_id,body,parent_comment_id,created_at", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(commentRow),
+    });
+    if (!insertResponse.ok && parentCommentId) {
+      const insertError = await insertResponse.clone().text().catch(() => "");
+      if (/parent_comment_id|column/i.test(insertError)) {
+        delete commentRow.parent_comment_id;
+        insertResponse = await serviceRest("comments?select=id,post_id,user_id,body,created_at", {
+          method: "POST",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify(commentRow),
+        });
+      }
+    }
+    if (!insertResponse.ok) {
+      console.error("Comment insert failed:", (await insertResponse.text()).slice(0, 250));
+      return jsonResponse({ error: "Your comment could not be saved. Please try again." }, 500);
+    }
+    const insertedRows = await insertResponse.json();
+    const comment = Array.isArray(insertedRows) ? insertedRows[0] : null;
+    if (!comment?.id) return jsonResponse({ error: "Your comment could not be confirmed. Please retry." }, 503);
+    return jsonResponse({ comment }, 200);
+  } catch (error) {
+    console.error("Comment submission failed:", error instanceof Error ? error.message : String(error));
+    return jsonResponse({ error: "Your comment could not be submitted. Please try again." }, 500);
+  }
 }
 
 async function authenticatedRest(auth: { projectUrl: string; anonKey: string; token: string }, path: string) {
@@ -429,7 +657,7 @@ async function handlePostSubmission(req: Request, payload: Record<string, unknow
     const hit = findProfanityHit(`${title}\n${body}`);
     const result = hit
       ? { approved: false, reason: "Please keep language respectful — remove insults or vulgar words.", flags: ["profanity", "local_blocklist"], source: "local-blocklist" }
-      : await runAIProviders(moderationPrompt(title, body, hashtags.map(String)));
+      : await reviewPostForSubmission(title, body, hashtags.map(String));
 
     const approved = result.approved === true && result.flags.length === 0 && !result.reason.trim();
     const status = approved ? "published" : "pending";
@@ -464,7 +692,7 @@ async function handlePostSubmission(req: Request, payload: Record<string, unknow
     return jsonResponse(submissionResponse(finalPost, result.source), 200);
   } catch (error) {
     if ((error as Error & { providerErrors?: string[] })?.providerErrors) {
-      // Fail closed. No database row is created when all AI providers fail.
+      // Unexpected moderation failure outside the submission fallback.
       return jsonResponse({ error: "AI moderation is unavailable. Please retry in a few minutes.", retry: true }, 503);
     }
     console.error("Post submission failed:", error instanceof Error ? error.message : String(error));
@@ -536,7 +764,7 @@ async function handleRepostSubmission(req: Request, payload: Record<string, unkn
     const localHit = findProfanityHit(`${title}\n${body}`);
     const result = localHit
       ? { approved: false, reason: "Please keep language respectful — remove insults or vulgar words.", flags: ["profanity", "local_blocklist"], source: "local-blocklist" }
-      : await runAIProviders(moderationPrompt(title, body, sourceHashtags));
+      : await reviewPostForSubmission(title, body, sourceHashtags);
     const approved = result.approved === true && result.flags.length === 0 && !result.reason.trim();
     const post = {
       user_id: userId,
@@ -588,6 +816,9 @@ serve(async (req) => {
 
   try {
     const payload = await req.json();
+    if (String(payload?.contentType || "").toLowerCase() === "comment_submission") {
+      return await handleCommentSubmission(req, payload);
+    }
     if (String(payload?.contentType || "").toLowerCase() === "post_submission") {
       return await handlePostSubmission(req, payload);
     }
@@ -596,9 +827,11 @@ serve(async (req) => {
     }
 
     const { title = "", body = "", hashtags = [], contentType = "post" } = payload;
+    if (String(contentType).toLowerCase() === "comment") {
+      return jsonResponse({ error: "Comment submissions must use the rule-based comment endpoint." }, 410);
+    }
     const safeHashtags = Array.isArray(hashtags) ? hashtags : [];
-    const isComment = String(contentType).toLowerCase() === "comment";
-    const combinedText = isComment ? String(body) : `${title}\n${body}`;
+    const combinedText = `${title}\n${body}`;
 
     const hit = findProfanityHit(combinedText);
     if (hit) {
@@ -613,9 +846,7 @@ serve(async (req) => {
       );
     }
 
-    const prompt = isComment
-      ? commentModerationPrompt(String(body))
-      : moderationPrompt(String(title), String(body), safeHashtags.map(String));
+    const prompt = moderationPrompt(String(title), String(body), safeHashtags.map(String));
 
     try {
       const result = await runAIProviders(prompt);

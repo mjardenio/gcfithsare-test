@@ -3,7 +3,7 @@
 alter table public.posts
     add column if not exists submission_request_id uuid,
     add column if not exists ai_moderation_reason text,
-    add column if not exists ai_moderation_flags text[] not null default '{}';
+    add column if not exists ai_moderation_flags text[] not null default '{}'; 
 
 create unique index if not exists posts_user_submission_request_uidx
     on public.posts (user_id, submission_request_id);

@@ -2,8 +2,8 @@
  * ═══════════════════════════════════════════════════════════════════════════
  * 3_Profile.js — USER PROFILE (own or others via ?user=uuid)
  * ═══════════════════════════════════════════════════════════════════════════ 
- *  
- * PURPOSE
+ *   
+ * PURPOSE 
  *   Profile data, edit modal, avatar upload, posts tab, bookmarks, follows,  
  *   expert endorsements on cards, comments on profile posts. 
  *
@@ -1338,53 +1338,32 @@ async function submitProfileComment(postId, commentsContainer = null) {
     }
 
     try {
-        if (typeof analyzeContentWithGemini === 'function') {
-            const moderationResult = await analyzeContentWithGemini('', content, [], { contentType: 'comment' });
-            if (!moderationResult.approved) {
-                const flags = Array.isArray(moderationResult.flags) ? moderationResult.flags : [];
-                const scannerDown =
-                    flags.includes('ai_unavailable') ||
-                    flags.includes('moderation_request_error') ||
-                    moderationResult.source === 'edge-function-fallback' ||
-                    moderationResult.source === 'fallback' ||
-                    moderationResult.source === 'edge-function-error';
-                if (scannerDown) {
-                    showAppAlert(
-                        'Moderation unavailable',
-                        'We could not scan your comment right now. Please try again in a few minutes.',
-                        'error'
-                    );
-                } else {
-                    showAppAlert(
-                        'Comment blocked',
-                        moderationResult.reason || 'This comment does not meet community guidelines.',
-                        'error'
-                    );
-                }
+        const { data: result, error } = await supabase.functions.invoke('moderate-content', {
+            body: {
+                contentType: 'comment_submission',
+                postId,
+                parentCommentId: parentId,
+                body: content
+            }
+        });
+        if (error) {
+            let message = error.message || 'Your comment could not be submitted.';
+            let code = '';
+            try {
+                const response = error.context;
+                const payload = response instanceof Response ? await response.clone().json() : null;
+                if (payload?.error) message = payload.error;
+                code = payload?.code || '';
+            } catch (_) { /* use the function client's safe error message */ }
+            if (code === 'COMMENT_CONTENT_REJECTED') {
+                showAppAlert('Comment blocked', message, 'error');
                 return;
             }
+            throw new Error(message);
         }
+        if (!result?.comment?.id) throw new Error('Your comment could not be confirmed. Please try again.');
 
-        const payload = { post_id: postId, user_id: currentUser.id, body: content };
-        if (parentId) payload.parent_comment_id = parentId;
-
-        let { data: inserted, error } = await supabase
-            .from('comments')
-            .insert(payload)
-            .select('id')
-            .maybeSingle();
-
-        if (error && parentId && /parent_comment_id/i.test(error.message || '')) {
-            delete payload.parent_comment_id;
-            ({ data: inserted, error } = await supabase
-                .from('comments')
-                .insert(payload)
-                .select('id')
-                .maybeSingle());
-        }
-        if (error) throw error;
-
-        void notifyProfileComment(postId, parentId, inserted?.id || null);
+        void notifyProfileComment(postId, parentId, result.comment.id);
 
         if (input) input.value = '';
         document.querySelectorAll(`.post-card[data-post-id="${postId}"] .comment-count`).forEach((countEl) => {
@@ -1400,7 +1379,7 @@ async function submitProfileComment(postId, commentsContainer = null) {
         if (triggerBtn) await handleToggleCommentsClick.call(triggerBtn);
     } catch (err) {
         console.error('Profile comment submit error:', err);
-        showAppAlert('Comment Failed', 'Failed to post comment. Please try again.', 'error');
+        showAppAlert('Comment not posted', err.message || 'Please try again.', 'error');
     }
 }
 
@@ -1465,7 +1444,7 @@ function createPostCard(post, upvotes = 0, commentCount = 0, canDelete = false) 
         ? `<button type="button" class="menu-item expert-endorse-disabled" disabled>Expert approve (0/${expertLim} — resets Monday)</button>`
         : '';
     const postStatus = post.status || 'published';
-    const statusBadge = postStatus === 'pending' ? '<span class="post-status-badge pending">Pending Approval</span>' : 
+    const statusBadge = postStatus === 'pending' ? '<span class="post-status-badge pending">Waiting for Admin Approval</span>' : 
                        postStatus === 'rejected' ? '<span class="post-status-badge rejected">Rejected</span>' : '';
 
     const repostBanner = post.repost_of ? `

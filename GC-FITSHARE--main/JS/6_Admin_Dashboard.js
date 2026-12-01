@@ -1,10 +1,10 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * 6_Admin_Dashboard.js — ADMIN CONSOLE (moderation, experts, flags) 
- * ═══════════════════════════════════════════════════════════════════════════  
+ * 6_Admin_Dashboard.js — ADMIN CONSOLE (moderation, experts, flags)  
+ * ═══════════════════════════════════════════════════════════════════════════   
  *
  * PURPOSE
- *   Gate access via public.admins + users.is_admin; expert applications;   
+ *   Gate access via public.admins + users.is_admin; expert applications;    
  *   user-reported flags; AI moderation summary; suspend/ban; revoke expert.
  * 
  * DEPENDS ON
@@ -125,19 +125,28 @@ function formatUserSuspensionLine(author) {
     return 'Suspended from posting (indefinite ban)';
 }
 
+function adminUsername(person) {
+    const handle = String(person?.username || '').trim().replace(/^@+/, '');
+    return handle ? `@${handle}` : 'Username not set';
+}
+
 async function resolveReporterLabel(flaggedBy) {
     const raw = String(flaggedBy || 'unknown');
     if (!/^[0-9a-f-]{36}$/i.test(raw)) {
-        if (String(raw).toLowerCase().includes('ai')) return 'AI moderation';
+        if (String(raw).toLowerCase().includes('ai') && !raw.includes('@')) return 'AI moderation';
+        if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) {
+            const { data } = await supabase.from('users').select('username').eq('email', raw).maybeSingle();
+            return adminUsername(data);
+        }
         return raw;
     }
     const { data, error } = await supabase
         .from('users')
-        .select('username, full_name, email')
+        .select('username, full_name')
         .eq('id', raw)
         .maybeSingle();
     if (error || !data) return raw;
-    return data.full_name || data.username || data.email || raw;
+    return adminUsername(data);
 }
 
 async function openFlagReviewModal(flagId) {
@@ -205,7 +214,7 @@ async function openFlagReviewModal(flagId) {
 
     const { data: author, error: authorErr } = await supabase
         .from('users')
-        .select('id, username, full_name, email, is_suspended, suspended_until')
+        .select('id, username, full_name, is_suspended, suspended_until')
         .eq('id', post.user_id)
         .maybeSingle();
 
@@ -258,7 +267,7 @@ async function openFlagReviewModal(flagId) {
     }
 
     const authorLine = author
-        ? `${author.full_name || author.username || 'User'} (${author.email || author.id})`
+        ? `${author.full_name || 'User'} (${adminUsername(author)})`
         : `User id: ${post.user_id}`;
     document.getElementById('flaggedReviewAuthor').textContent = authorLine;
     document.getElementById('flaggedReviewAuthorStatus').textContent = formatUserSuspensionLine(author || {});
@@ -287,7 +296,7 @@ async function saveFlagStatusFromModal() {
         showAppAlert('Update failed', error.message || 'Could not save status', 'error');
         return;
     }
-    recordActivityAction('Post report marked '+status);
+    recordActivityAction('Post report marked '+status,flagReviewContext.post?.user_id||flagReviewContext.row.reported_user_id,flagReviewContext.post?.title);
     flagReviewContext.row.status = status;
     showAppAlert('Saved', 'Flag status updated.', 'success');
     await loadAdminDashboard();
@@ -314,7 +323,7 @@ async function deletePostFromModal() {
     if (!proceed) return;
     try {
         await adminDeletePostById(flagReviewContext.post.id);
-        recordActivityAction('Post deleted');
+        recordActivityAction('Post deleted',flagReviewContext.post?.user_id,flagReviewContext.post?.title);
         showAppAlert('Deleted', 'The post was removed.', 'success');
         await loadAdminDashboard();
         closeFlagReviewModal();
@@ -341,7 +350,7 @@ async function suspendAuthorFromModal() {
         showAppAlert('Suspend failed', error.message || 'Check database column suspended_until (see SQL/004_admin_moderation.sql).', 'error');
         return;
     }
-    recordActivityAction('Posting suspended');
+    recordActivityAction('Posting suspended',flagReviewContext.post?.user_id,flagReviewContext.post?.title);
     showAppAlert('Suspended', `User cannot create new posts until ${until.toLocaleString()}.`, 'success');
     await openFlagReviewModal(flagReviewContext.row.id);
 }
@@ -372,7 +381,7 @@ async function banAuthorFromModal() {
         showAppAlert('Ban failed', error.message || String(error), 'error');
         return;
     }
-    recordActivityAction('Posting ban applied');
+    recordActivityAction('Posting ban applied',flagReviewContext.post?.user_id,flagReviewContext.post?.title);
     showAppAlert('Banned', 'User is blocked from creating new posts.', 'success');
     await openFlagReviewModal(flagReviewContext.row.id);
 }
@@ -403,7 +412,7 @@ async function liftAuthorFromModal() {
         showAppAlert('Update failed', error.message || String(error), 'error');
         return;
     }
-    recordActivityAction('Posting suspension lifted');
+    recordActivityAction('Posting suspension lifted',flagReviewContext.post?.user_id,flagReviewContext.post?.title);
     showAppAlert('OK', 'User may create posts again (if no other blocks apply).', 'success');
     await openFlagReviewModal(flagReviewContext.row.id);
 }
@@ -470,7 +479,7 @@ function openExpertReviewModal(appId) {
     expertReviewAppId = appId;
     const noteEl = document.getElementById('expertDecisionNote');
     if (noteEl) noteEl.value = '';
-    const meta = `${escapeHtml(app.full_name || 'Applicant')} · ${escapeHtml(app.course || '—')} · Submitted: ${app.submitted_at ? formatDate(app.submitted_at) : '—'}`;
+    const meta = `${app.full_name || 'Applicant'} · ${adminUsername(app.userRow)} · ${app.course || '—'} · Submitted: ${app.submitted_at ? formatDate(app.submitted_at) : '—'}`;
     document.getElementById('expertReviewMeta').textContent = meta;
     document.getElementById('expertReviewWhy').textContent = expertWhyText(app) || '—';
     renderExpertCredentialLinks(document.getElementById('expertReviewCredentials'), app.credentials);
@@ -605,7 +614,7 @@ async function finalizeExpertApplication(appId, approved) {
             throw uErr;
         }
 
-        recordActivityAction(approved ? 'Expert application approved' : 'Expert application rejected');
+        recordActivityAction(approved ? 'Expert application approved' : 'Expert application rejected',app.user_id,app.full_name);
         const message = buildExpertDecisionNotificationMessage(approved, noteToApplicant);
 
         const { error: nErr } = await supabase.from('notifications').insert({
@@ -621,7 +630,7 @@ async function finalizeExpertApplication(appId, approved) {
         showAppAlert(
             approved ? 'Approved' : 'Rejected',
             approved
-                ? 'The user is now marked as a wellness expert (is_expert) and has been notified in-app.'
+                ? 'The user is now a wellness expert and has been notified in-app.'
                 : 'The applicant has been notified in-app.',
             'success'
         );
@@ -798,7 +807,7 @@ function renderExpertApplicationRow(row) {
     return `
         <article class="row" data-app-id="${row.id}">
             <p class="row-title">${name}</p>
-            <p class="row-meta">${course} • ${st}${when ? ` • ${when}` : ''}</p>
+            <p class="row-meta">${escapeHtml(adminUsername(row.userRow))} • ${course} • ${st}${when ? ` • ${when}` : ''}</p>
             <p class="row-text"><strong>Why / motivation:</strong> ${why}${whyFull.length > 220 ? '…' : ''}</p>
             <p class="row-text"><strong>Credentials (preview):</strong> ${cred}${credFull.length > 220 ? '…' : ''}</p>
             ${actions}
@@ -813,69 +822,38 @@ function isExpertApplicationDecidedApproved(row) {
 async function loadExpertApplications() {
     const container = document.getElementById('expertApplicationsList');
     try {
-        const { data, error } = await supabase
-            .from('expert_applications')
-            .select('*')
-            .order('submitted_at', { ascending: false })
-            .limit(120);
-        if (error) throw error;
-
-        const visible = (data || []).filter((row) => !isExpertApplicationDecidedApproved(row));
-
+        const rows = await analyticsRows('expert_applications','*');
+        rows.sort((a,b)=>String(b.submitted_at||'').localeCompare(String(a.submitted_at||'')));
+        const people=await adminPeopleFor(rows.map(r=>r.user_id));
         expertApplicationsById.clear();
-        visible.forEach((row) => expertApplicationsById.set(row.id, row));
-
-        if (!visible.length) {
-            container.innerHTML =
-                '<p class="empty">No applications in this queue right now. Pending and rejected submissions appear here; once approved, they move to <strong>Active wellness experts</strong>.</p>';
-            return visible;
-        }
-
-        container.innerHTML = visible.map((row) => renderExpertApplicationRow(row)).join('');
-        return visible;
-    } catch (err) {
-        container.innerHTML = `<p class="empty">Failed to load expert applications: ${escapeHtml(err?.message || 'Unknown error')}</p>`;
+        rows.forEach(row=>{row.userRow=people.get(row.user_id);expertApplicationsById.set(row.id,row);});
+        renderExpertApplicationsQueue(rows);
+        return rows;
+    } catch(err) {
+        container.innerHTML=`<p class="empty">Failed to load expert applications: ${escapeHtml(err?.message||'Unknown error')}</p>`;
         return null;
     }
+}
+function renderExpertApplicationsQueue(rows) {
+    const page=adminToolPage('expertApplicationsList',rows,queueDecisionOptions,adminStatus,expertQueueSearch,()=>renderExpertApplicationsQueue(rows));
+    document.getElementById('expertApplicationsList').innerHTML=page.length?page.map(renderExpertApplicationRow).join(''):'<p class="empty">No matching applications.</p>';
 }
 
 // ─── AI moderation summary panel ─────────────────────────────────────────────
 
 async function loadAiModerationDashboardData() {
     try {
-        const { count, error: cErr } = await supabase
-            .from('ai_moderation_attempts')
-            .select('*', { count: 'exact', head: true });
-        if (cErr) throw cErr;
-
-        const { data: rows, error: rErr } = await supabase
-            .from('ai_moderation_attempts')
-            .select('id, title_preview, reason, created_at, user_id')
-            .order('created_at', { ascending: false })
-            .limit(50);
-        if (rErr) throw rErr;
-
-        return { total: count || 0, rows: rows || [] };
-    } catch (e) {
-        console.warn('AI moderation attempts:', e?.message || e);
-        return { total: null, rows: [] };
-    }
+        const rows=await analyticsRows('ai_moderation_attempts','id,title_preview,reason,created_at,user_id');
+        const people=await adminPeopleFor(rows.map(r=>r.user_id));
+        rows.forEach(r=>r.user=people.get(r.user_id));
+        rows.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+        return {total:rows.length,rows};
+    } catch(e) {return {total:null,rows:[],errorMessage:e.message};}
 }
-
-function renderAiBlockAttemptsList(rows) {
-    const container = document.getElementById('aiBlockAttemptsList');
-    if (!container) return;
-    if (!rows.length) {
-        container.innerHTML = '<p class="empty">No AI block attempts logged yet. Run SQL/007_ai_moderation_attempts.sql and block a post with AI to see data here.</p>';
-        return;
-    }
-    container.innerHTML = rows.map((r) => `
-        <article class="row">
-            <p class="row-title">${escapeHtml(r.title_preview || '(No title)')}</p>
-            <p class="row-meta">${formatDate(r.created_at)}${r.user_id ? ` · User: ${escapeHtml(r.user_id)}` : ''}</p>
-            <p class="row-text"><strong>AI reason:</strong> ${escapeHtml(r.reason || '—')}</p>
-        </article>
-    `).join('');
+function renderAiBlockAttemptsList(rows,errorMessage='') {
+    const container=document.getElementById('aiBlockAttemptsList');
+    const page=adminToolPage('aiBlockAttemptsList',rows,queueAllOptions,()=> 'all',r=>adminSearchText(r.title_preview,r.reason,adminPersonText(r.user)),()=>renderAiBlockAttemptsList(rows,errorMessage));
+    container.innerHTML=page.length?page.map(r=>`<article class="row"><p class="row-title">${escapeHtml(r.title_preview||'(No title)')}</p><p class="row-meta">${formatDate(r.created_at)} · ${escapeHtml(r.user?.full_name||'Unknown user')} · ${escapeHtml(adminUsername(r.user))}</p><p class="row-text"><strong>AI reason:</strong> ${escapeHtml(r.reason||'—')}</p></article>`).join(''):`<p class="empty">${escapeHtml(errorMessage?'Could not load AI attempts: '+errorMessage:'No matching AI block attempts.')}</p>`;
 }
 
 // ─── Admin Tool Cards & Modals ───────────────────────────────────────────────
@@ -891,6 +869,75 @@ const toolModalMap = {
     'ai-blocks': 'aiBlocksModal',
     'counselling-analytics': 'counsellingAnalyticsModal'
 };
+// Each tool keeps independent search/status/page state; filter the full fetched data before paging.
+const adminToolViews = new Map();
+const adminToolPageSize = 6;
+function adminStatus(row) {
+    const status = String(row?.status || 'pending').trim().toLowerCase();
+    return status === 'accepted' ? 'approved' : status;
+}
+function adminSearchText(...parts) {
+    return parts.flat(Infinity).filter(v => v != null).join(' ').toLowerCase();
+}
+function adminPersonText(person) { return [person?.full_name,person?.username,person?.course]; }
+function filterAdminRecords(rows, state, statusOf, searchOf) {
+    const term = state.search.trim().toLowerCase().replace(/^@/, '');
+    return rows.filter(row => (state.status === 'all' || statusOf(row) === state.status) && (!term || searchOf(row).includes(term)));
+}
+function adminToolPage(id, rows, options, statusOf, searchOf, redraw) {
+    const list = document.getElementById(id);
+    let state = adminToolViews.get(id);
+    if (!state) {
+        state = {search:'',status:options[0][0],page:0};
+        adminToolViews.set(id,state);
+        const controls = document.createElement('div');
+        controls.className = 'admin-queue-controls';
+        const label = document.createElement('label');
+        label.textContent = 'Search records';
+        const search = document.createElement('input');
+        search.type = 'search'; search.placeholder = 'Search name, username, title or details…'; search.className = 'expert-search-input';
+        label.append(search); controls.append(label);
+        const tabs = document.createElement('div'); tabs.className = 'admin-queue-tabs'; tabs.setAttribute('role','group'); tabs.setAttribute('aria-label','Filter by status');
+        for (const [value,text] of options) {
+            const button = document.createElement('button'); button.type = 'button'; button.dataset.status = value; button.textContent = text;
+            button.onclick = () => {state.status=value; state.page=0; state.redraw();}; tabs.append(button);
+        }
+        if (options.length > 1) controls.append(tabs);
+        const count = document.createElement('p'); count.className='row-meta'; count.setAttribute('role','status'); controls.append(count);
+        list.before(controls);
+        const pager = document.createElement('nav'); pager.className='activity-pages admin-queue-pager'; pager.setAttribute('aria-label','Record pages');
+        const prev=document.createElement('button'), next=document.createElement('button'), page=document.createElement('span');
+        prev.type=next.type='button'; prev.textContent='Previous'; next.textContent='Next'; page.setAttribute('role','status');
+        pager.append(prev,page,next); list.after(pager);
+        prev.onclick=()=>{state.page--;state.redraw();}; next.onclick=()=>{state.page++;state.redraw();};
+        search.oninput=()=>{state.search=search.value;state.page=0;state.redraw();};
+        Object.assign(state,{tabs,count,prev,next,pageLabel:page});
+    }
+    state.redraw=()=>{redraw();list.scrollTop=0;};
+    const matching=filterAdminRecords(rows,state,statusOf,searchOf);
+    const pages=Math.max(1,Math.ceil(matching.length/adminToolPageSize));
+    state.page=Math.max(0,Math.min(state.page,pages-1));
+    for(const button of state.tabs.children) button.setAttribute('aria-pressed',String(button.dataset.status===state.status));
+    state.count.textContent=`${matching.length} of ${rows.length} records`;
+    state.pageLabel.textContent=`Page ${state.page+1} of ${pages}`;
+    state.prev.disabled=state.page===0;state.next.disabled=state.page===pages-1;
+    return matching.slice(state.page*adminToolPageSize,(state.page+1)*adminToolPageSize);
+}
+const queueDecisionOptions=[['pending','Pending'],['approved','Approved'],['rejected','Rejected'],['all','All']];
+const queueReportOptions=[['pending','Pending'],['in_review','In review'],['resolved','Resolved'],['dismissed','Dismissed'],['all','All']];
+const queueAllOptions=[['all','All']];
+function postQueueStatus(row) {return adminStatus(row)==='published'?'approved':adminStatus(row);}
+function postQueueSearch(row) {return adminSearchText(row.title,row.body,row.category,row.hashtags,row.ai_moderation_reason,adminPersonText(row.user));}
+function expertQueueSearch(row) {return adminSearchText(row.full_name,row.course,row.credentials,expertWhyText(row),adminPersonText(row.userRow));}
+async function adminPeopleFor(ids, fields='id,full_name,username,course') {
+    const people=new Map(); const unique=[...new Set(ids.filter(Boolean))];
+    for(let start=0;start<unique.length;start+=80) {
+        const {data,error}=await supabase.from('users').select(fields).in('id',unique.slice(start,start+80));
+        if(error) throw error;
+        for(const row of data||[]) people.set(row.id,row);
+    }
+    return people;
+}
 function initUserDirectory() {
   const card = document.querySelector('[data-tool="total-users"]');
   const badge = document.getElementById('directoryCount');
@@ -907,18 +954,29 @@ function initUserDirectory() {
 
   let profiles = [];
   let loading = false;
+  let directoryPage=0;
+  const role=document.createElement('select');role.className='expert-search-input';role.setAttribute('aria-label','Filter user role');
+  for(const [v,t] of [['all','All roles'],['admin','Admin'],['expert','Wellness expert'],['student','Student']]){const o=document.createElement('option');o.value=v;o.textContent=t;role.append(o);}
+  search.after(role);
+  const pager=document.createElement('nav');pager.className='activity-pages';pager.setAttribute('aria-label','User pages');
+  const prev=document.createElement('button'),next=document.createElement('button'),pageLabel=document.createElement('span');
+  prev.type=next.type='button';prev.textContent='Previous';next.textContent='Next';pager.append(prev,pageLabel,next);list.after(pager);
+  prev.onclick=()=>{directoryPage--;renderList();};next.onclick=()=>{directoryPage++;renderList();};
+  role.onchange=()=>{directoryPage=0;renderList();};
 
   function renderList() {
     const term = search.value.trim().toLowerCase();
     const matches = profiles.filter(user =>
-      (!department.value || studentDepartment(user) === department.value) &&
+      (!department.value || studentDepartment(user) === department.value) && (role.value==='all'||role.value===(user.is_admin?'admin':user.is_expert?'expert':'student')) &&
       [user.full_name, user.username].some(value =>
         (value || '').toLowerCase().includes(term)
       )
     );
 
     const items = document.createDocumentFragment();
-      for (const user of matches) {
+      const pages=Math.max(1,Math.ceil(matches.length/10));directoryPage=Math.max(0,Math.min(directoryPage,pages-1));
+      prev.disabled=directoryPage===0;next.disabled=directoryPage===pages-1;pageLabel.textContent=`Page ${directoryPage+1} of ${pages}`;
+      for (const user of matches.slice(directoryPage*10,(directoryPage+1)*10)) {
       const item = document.createElement('li');
       const button = document.createElement('button');
       const name = user.full_name?.trim() || 'Unnamed user';
@@ -958,7 +1016,7 @@ function initUserDirectory() {
     if (loading) return;
     loading = true;
     search.value = '';
-    department.value = '';
+    department.value = '';role.value='all';directoryPage=0;
     department.disabled = true;
     search.disabled = true;
     list.replaceChildren();
@@ -991,8 +1049,8 @@ function initUserDirectory() {
 
   search.disabled = true;
   department.disabled = true;
-  department.addEventListener('change',renderList);
-  search.addEventListener('input', renderList);
+  department.addEventListener('change',()=>{directoryPage=0;renderList();});
+  search.addEventListener('input',()=>{directoryPage=0;renderList();});
   card.addEventListener('click', loadList, { capture: true });
 
   supabase.from('users')
@@ -1088,16 +1146,25 @@ const analyticsInterval = 30000;
 // Read only the columns needed by analytics. Keyset pagination also works
 // when the server caps a response below the requested page size.
 async function analyticsRows(table, columns, filter = query => query) {
+    // Keyset pagination needs the primary key even when the export hides it.
+    // All analytics tables use id; existing nested selects start with id as well.
+    const selection = columns.trim();
+    const pagedColumns = /^(?:id|\*)(?:\s*,|\s*$)/.test(selection)
+        ? selection : `id,${selection}`;
     const rows = [];
     let lastId = null;
     while (true) {
-        let query = filter(supabase.from(table).select(columns)).order('id').limit(500);
+        let query = filter(supabase.from(table).select(pagedColumns)).order('id').limit(500);
         if (lastId !== null) query = query.gt('id', lastId);
         const { data, error } = await query;
         if (error) throw error;
         if (!data.length) return rows;
+        const nextId = data[data.length - 1]?.id;
+        if (nextId == null || nextId === '' || nextId === 'undefined' || nextId === lastId) {
+            throw new Error('Report pagination returned an invalid record ID. Please refresh and retry.');
+        }
         rows.push(...data);
-        lastId = data[data.length - 1].id;
+        lastId = nextId;
     }
 }
 
@@ -1135,6 +1202,7 @@ let liveEvents = [];
 let hiddenActivity = new Set();
 let lastClear = [];
 const localActions = new Map();
+let sharedAuditAvailable=false;
 
 function activityStorageKey() {
     return 'gcfs:activity-view:' + currentUser.id;
@@ -1156,9 +1224,10 @@ function saveActivityView() {
     mergeActivity();
 }
 
-function recordActivityAction(label) {
+function recordActivityAction(label,target_id=null,detail='') {
+    if(sharedAuditAvailable){refreshDashboardAnalytics();return;}
     const id = globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
-    const event = {id, label, actor_id:currentUser.id, created_at:new Date().toISOString()};
+    const event = {id,label,actor_id:currentUser.id,target_id,detail,created_at:new Date().toISOString()};
     localActions.set(event.id,event);
     try { localStorage.setItem('gcfs:action:'+currentUser.id+':'+event.id, JSON.stringify(event)); } catch {}
     refreshDashboardAnalytics();
@@ -1190,6 +1259,7 @@ function initActivityControls() {
             refreshDashboardAnalytics();
         }
     });
+    document.getElementById('backupActivity').onclick=()=>exportAdminReport('moderation-activity','Moderation activity backup','pdf',document.getElementById('activityActions'));
     document.getElementById('clearActivity').onclick = () => {
         const keys = activity.map(event => event.key).filter(key => !hiddenActivity.has(key));
         if (!keys.length) return;
@@ -1204,26 +1274,35 @@ function initActivityControls() {
     };
 }
 
-function renderActivity(flags, accounts, blocks, actions, people) {
+function renderActivity(flags, accounts, blocks, actions, people, audit, subjects) {
     const actor=id=>people.get(id)?.full_name || (people.get(id)?.username && '@'+people.get(id).username);
     liveEvents=[];
     const sources=[
-        ['Post reported',flags?.filter(r=>!String(r.flagged_by||'').toLowerCase().includes('ai')),r=>actor(r.flagged_by)||'Reporter unavailable'],
-        ['Account reported',accounts?.rows,r=>actor(r.reporter_id)||'Reporter unavailable'],
-        ['AI block attempt',blocks?.rows,()=>'AI moderation'],
-        ['Admin action',actions,r=>actor(r.actor_id)||'Admin unavailable']
+        ['Post reported',flags?.filter(r=>!String(r.flagged_by||'').toLowerCase().includes('ai')),r=>actor(r.flagged_by)||'Reporter unavailable',r=>actor(r.reported_user_id||subjects.get(r.post_id)?.user_id),r=>subjects.get(r.post_id)?.title],
+        ['Account reported',accounts?.rows,r=>actor(r.reporter_id)||'Reporter unavailable',r=>actor(r.reported_user_id)],
+        ['AI block attempt',blocks?.rows,()=>'AI moderation',r=>actor(r.user_id),r=>r.title_preview],
+        ['Admin action (local)',actions,r=>actor(r.actor_id)||'Admin unavailable',r=>actor(r.target_id),r=>r.detail],
+        ['Admin action',audit,r=>r.actor_name||actor(r.actor_id)||'Admin unavailable',r=>r.target_name||actor(r.target_id),r=>r.detail]
     ];
     activityPartial=sources.some(([,rows])=>!rows);
-    for(const [kind,rows,who] of sources) for(const r of rows||[]) {
-        const time=Date.parse(r.created_at);
-        if(time>clearedThrough)liveEvents.push({key:kind+':'+r.id,time,label:r.label||kind,actor:who(r)});
+    for(const [kind,rows,who,target,detail] of sources) for(const r of rows||[]) {
+        const time=Date.parse(r.created_at);if(!Number.isFinite(time))continue;
+        liveEvents.push({key:(kind==='Admin action (local)'?'Admin action':kind==='Admin action'?'Shared admin action':kind)+':'+r.id,time,label:kind==='Admin action (local)'?(r.label||'Admin action')+' (local)':r.label||kind,actor:who(r),target:target?.(r)||'Not recorded',detail:detail?.(r)||'—',source:kind});
     }
     mergeActivity();
+}
+function activityDisplayValues(event) {
+    const date=new Date(event.time);
+    return [event.actor,event.label,event.target,event.detail,reportDate.format(date),date.toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})];
+}
+function activityBackupReport() {
+    const rows=[...liveEvents].sort((a,b)=>b.time-a.time||a.key.localeCompare(b.key));
+    return {title:'Moderation activity backup',updated:new Date().toISOString()+(activityPartial?' (partial sources)':''),headers:['Actor','Activity','Affected user','Post / details','Date (PHT)','Time (PHT)','Source'],rows:rows.map(e=>[...activityDisplayValues(e),e.source])};
 }
 
 function mergeActivity(){
     const anchor = activityPage > 0 && activity[activityPage * activityPageSize]?.key;
-    activity = liveEvents.filter(event => !hiddenActivity.has(event.key))
+    activity = liveEvents.filter(event => event.time>clearedThrough && !hiddenActivity.has(event.key))
         .sort((a,b)=>b.time-a.time || a.key.localeCompare(b.key));
     if (anchor) {
         const index = activity.findIndex(event => event.key === anchor);
@@ -1242,9 +1321,7 @@ function drawActivityPage() {
     body.replaceChildren();
     for (const event of activity.slice(start,start+activityPageSize)) {
         const row=document.createElement('tr');
-        const date=new Date(event.time);
-        const time=date.toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'});
-        for(const value of [event.actor,event.label,reportDate.format(date),time]) row.append(studentElement('td',value));
+        for(const value of activityDisplayValues(event)){const cell=studentElement('td',value);cell.title=value;row.append(cell);}
         body.append(row);
     }
     list.scrollTop = scroll;
@@ -1252,9 +1329,10 @@ function drawActivityPage() {
     document.getElementById('previousActivity').disabled = activityPage === 0;
     document.getElementById('nextActivity').disabled = activityPage + 1 === pages;
     document.getElementById('clearActivity').disabled = !activity.length;
+    document.getElementById('backupActivity').disabled = !liveEvents.length || document.getElementById('activityActions').getAttribute('aria-busy')==='true';
     document.getElementById('undoActivity').hidden = !lastClear.length;
     const status = activity.length ? activity.length + ' recorded events' : 'No activity to display.';
-    document.getElementById('activityStatus').textContent = activityPartial ? status + ' Some sources unavailable.' : status;
+    document.getElementById('activityStatus').textContent = status+(activityPartial?' · Some sources unavailable.':'')+(!sharedAuditAvailable?' · Shared admin audit not available; local actions only.':' · Shared admin audit enabled.');
 }
 
 async function refreshDashboardAnalytics() {
@@ -1267,14 +1345,15 @@ async function refreshDashboardAnalytics() {
     try {
         const results = await Promise.allSettled([
             analyticsRows('expert_applications', 'id,user_id,status'),
-            analyticsRows('flagged_content', 'id,post_id,flagged_by,status,created_at'),
+            analyticsRows('flagged_content', 'id,post_id,reported_user_id,flagged_by,status,created_at'),
             analyticsRows('reported_accounts','id,reported_user_id,reporter_id,created_at').then(rows=>({rows,count:rows.length})),
-            recentEvents('ai_moderation_attempts'),
+            analyticsRows('ai_moderation_attempts','id,user_id,title_preview,created_at').then(rows=>({rows,count:rows.length})),
             analyticsCount(supabase.from('posts').select('id', { head: true, count: 'exact' }).eq('status', 'pending')),
             analyticsCount(supabase.from('users').select('id', { head: true, count: 'exact' }).eq('is_expert', true)),
-            analyticsProfiles()
+            analyticsProfiles(),
+            analyticsRows('gcfs_admin_activity','id,actor_id,actor_name,target_id,target_name,label,detail,created_at')
         ]);
-        const [apps, flags, accounts, blocks, pending, active, people] = results.map(result =>
+        const [apps, flags, accounts, blocks, pending, active, people, audit] = results.map(result =>
             result.status === 'fulfilled' ? result.value : null);
         const outcomes = applicationOutcomes(apps);
         const approvedUsers = apps && new Set(apps.filter(isExpertApplicationDecidedApproved)
@@ -1290,7 +1369,14 @@ async function refreshDashboardAnalytics() {
         setBadge('activeExpertsBadge', active);
         setBadge('expertHistoryBadge', approvedUsers);
         const userMap=await prepareStudentReports(flags,accounts?.rows || null,people);
-        renderActivity(flags,accounts,blocks,[...localActions.values()],userMap);
+        sharedAuditAvailable=Array.isArray(audit);
+        const subjects=new Map();
+        const postIds=[...new Set((flags||[]).map(r=>r.post_id).filter(Boolean))];
+        for(let i=0;i<postIds.length;i+=80){
+            const {data,error}=await supabase.from('posts').select('id,title,user_id').in('id',postIds.slice(i,i+80));
+            if(!error)for(const post of data||[])subjects.set(post.id,post);
+        }
+        renderActivity(flags,accounts,blocks,[...localActions.values()],userMap,audit,subjects);
     } finally {
         analyticsRunning = false;
         if (analyticsQueued) {
@@ -1343,15 +1429,15 @@ async function loadAdminDashboard() {
         ]);
 
     const flaggedRows = flaggedResult?.rows || [];
-    const userReported = flaggedRows.filter(isUserReportModerationQueueRow);
+    const userReported = flaggedRows.filter(row=>!String(row.flagged_by||'').toLowerCase().includes('ai'));
     const pendingPosts = pendingPostsResult?.rows || [];
 
     updateDashboardAnalytics();
 
-    renderAiBlockAttemptsList(aiData.rows);
+    renderAiBlockAttemptsList(aiData.rows,aiData.errorMessage);
     renderApprovedExpertsList(expertsResult);
     renderApprovedExpertHistory(historyResult);
-    renderPendingPostsList(pendingPosts);
+    renderPendingPostsList(pendingPosts,pendingPostsResult?.errorMessage);
 
     if (flaggedResult?.errorMessage) {
         const msg = escapeHtml(flaggedResult.errorMessage);
@@ -1366,13 +1452,7 @@ async function loadAdminDashboard() {
 
 async function loadApprovedExpertHistory() {
     try {
-        const { data, error } = await supabase
-            .from('expert_applications')
-            .select('id, user_id, full_name, course, submitted_at, status')
-            .order('submitted_at', { ascending: false })
-            .limit(150);
-
-        if (error) throw error;
+        const data=await analyticsRows('expert_applications','id,user_id,full_name,course,submitted_at,status');
 
         const approved = (data || []).filter((a) => {
             const s = String(a.status || '').toLowerCase().trim();
@@ -1409,16 +1489,7 @@ async function loadApprovedExpertHistory() {
         );
 
         const userIds = [...new Set(merged.map((a) => a.user_id).filter(Boolean))];
-        const userMap = {};
-        if (userIds.length) {
-            const { data: usersRows } = await supabase
-                .from('users')
-                .select('id, is_expert, full_name, username, email, course')
-                .in('id', userIds);
-            (usersRows || []).forEach((u) => {
-                userMap[u.id] = u;
-            });
-        }
+        const userMap=Object.fromEntries(await adminPeopleFor(userIds,'id,is_expert,full_name,username,course'));
 
         const rows = merged.map((app) => ({
             ...app,
@@ -1447,16 +1518,16 @@ function renderApprovedExpertHistory(result) {
         return;
     }
 
-    const rows = result?.rows || [];
+    const rows = adminToolPage('approvedExpertHistoryList',result?.rows||[],[['all','All'],['active','Active'],['revoked','Revoked']],r=>r.stillActive?'active':'revoked',r=>adminSearchText(r.full_name,r.course,adminPersonText(r.userRow)),()=>renderApprovedExpertHistory(result));
     if (!rows.length) {
-        container.innerHTML = '<p class="empty">No approved applications yet. When you accept applicants, they appear here permanently for your records.</p>';
+        container.innerHTML = '<p class="empty">No matching approved applications.</p>';
         return;
     }
 
     container.innerHTML = rows.map((app) => {
         const displayName = escapeHtml(app.full_name || app.userRow?.full_name || app.userRow?.username || 'User');
         const course = escapeHtml(app.course || app.userRow?.course || '—');
-        const email = app.userRow?.email ? escapeHtml(app.userRow.email) : '';
+        const handle = escapeHtml(adminUsername(app.userRow));
         const when = app.submitted_at ? formatDate(app.submitted_at) : '';
         const dupNote =
             app.applicationCount > 1 ? ` · ${app.applicationCount} applications on file` : '';
@@ -1469,7 +1540,7 @@ function renderApprovedExpertHistory(result) {
         return `
             <article class="row approved-history-row">
                 <p class="row-title">${displayName} ${badge}</p>
-                <p class="row-meta">${course}${email ? ` · ${email}` : ''}${when ? ` · Latest application ${when}` : ''}${dupNote}</p>
+                <p class="row-meta">${course} · ${handle}${when ? ` · Latest application ${when}` : ''}${dupNote}</p>
                 ${removeBtn}
             </article>`;
     }).join('');
@@ -1495,13 +1566,8 @@ function mergeLatestApprovedApplications(users, appRows) {
 
 async function loadApprovedExperts() {
     try {
-        const { data, error } = await supabase
-            .from('users')
-            .select('id, full_name, username, email, course, expert_title, is_expert')
-            .eq('is_expert', true)
-            .order('full_name', { ascending: true });
-
-        if (error) throw error;
+        const data=await analyticsRows('users','id,full_name,username,course,expert_title,is_expert',q=>q.eq('is_expert',true));
+        data.sort((a,b)=>String(a.full_name||'').localeCompare(String(b.full_name||'')));
 
         const userRows = data || [];
         const userIds = userRows.map((u) => u.id).filter(Boolean);
@@ -1536,17 +1602,16 @@ function renderApprovedExpertsList(result) {
         return;
     }
 
-    const rows = result?.rows || [];
+    const rows=adminToolPage('approvedExpertsList',result?.rows||[],queueAllOptions,()=> 'all',r=>adminSearchText(adminPersonText(r),r.expert_title,r.expertApplication?.credentials),()=>renderApprovedExpertsList(result));
     if (!rows.length) {
         container.innerHTML =
-            '<p class="empty">No active wellness experts right now. Approve a pending application in <strong>Expert applications</strong> to add someone here. Click an expert in this list to open their full application on file.</p>';
+            '<p class="empty">No matching active wellness experts.</p>';
         return;
     }
 
     container.innerHTML = rows.map((u) => {
         const displayName = escapeHtml(u.full_name || u.username || 'User');
-        const handle = u.username ? `@${escapeHtml(u.username)}` : '';
-        const email = escapeHtml(u.email || '—');
+        const handle = escapeHtml(adminUsername(u));
         const course = escapeHtml(u.course || '—');
         const title = u.expert_title ? escapeHtml(String(u.expert_title)) : '';
         const hasAppRec = !!u.expertApplication;
@@ -1556,8 +1621,8 @@ function renderApprovedExpertsList(result) {
         return `
             <article class="row approved-expert-row approved-expert-row--compact" data-user-id="${u.id}">
                 <button type="button" class="approved-expert-expand">
-                    <p class="row-title">${displayName}${handle ? ` <span class="row-sub">${handle}</span>` : ''}</p>
-                    <p class="row-meta">${email}${course !== '—' ? ` · ${course}` : ''}</p>
+                    <p class="row-title">${displayName} <span class="row-sub">${handle}</span></p>
+                    <p class="row-meta">${course}</p>
                     ${title ? `<p class="row-text"><strong>Expert title:</strong> ${title}</p>` : ''}
                     <p class="approved-expert-tap-hint">${appHint}</p>
                 </button>
@@ -1585,10 +1650,9 @@ async function openActiveExpertDetailModal(userId) {
     const heading = document.getElementById('activeExpertDetailHeading');
     if (heading) heading.textContent = displayName;
 
-    const handle = u.username ? `@${u.username}` : '';
     const meta = document.getElementById('activeExpertDetailMeta');
     if (meta) {
-        meta.textContent = `${displayName}${handle ? ` ${handle}` : ''} · ${u.email || '—'} · ${u.course || '—'}`;
+        meta.textContent = `${displayName} · ${adminUsername(u)} · ${u.course || '—'}`;
     }
 
     const titleLine = document.getElementById('activeExpertDetailTitleLine');
@@ -1680,7 +1744,7 @@ async function openRevokeExpertModal(userId) {
     if (!u) {
         const { data, error } = await supabase
             .from('users')
-            .select('id, full_name, username, email, course, expert_title')
+            .select('id, full_name, username, course, expert_title')
             .eq('id', userId)
             .maybeSingle();
         if (error || !data) {
@@ -1800,7 +1864,7 @@ function setupRevokeExpertModalEvents() {
             if (nErr) console.warn('Revoke notification:', nErr.message || nErr);
 
             closeRevokeExpertModal();
-            recordActivityAction('Expert status removed');
+            recordActivityAction('Expert status removed',uid);
             showAppAlert('Updated', 'Expert status removed and the user has been notified.', 'success');
             await loadAdminDashboard();
         } catch (err) {
@@ -1905,56 +1969,32 @@ async function loadReportedAccounts() {
 
 async function loadPendingPosts() {
     try {
-        const { data, error } = await supabase
-            .from('posts')
-            .select('*')
-            .eq('status', 'pending')
-            .order('created_at', { ascending: false })
-            .limit(100);
-
-        if (error) throw error;
-
-        const userIds = [...new Set((data || []).map(p => p.user_id).filter(Boolean))];
-        const userMap = {};
-        if (userIds.length) {
-            const { data: users } = await supabase
-                .from('users')
-                .select('id, full_name, username, email, course')
-                .in('id', userIds);
-            (users || []).forEach(u => {
-                userMap[u.id] = u;
-            });
-        }
-
-        const rows = (data || []).map(post => ({
-            ...post,
-            user: userMap[post.user_id] || null
-        }));
-
-        return { rows, errorMessage: '' };
-    } catch (err) {
-        console.warn('loadPendingPosts:', err?.message || err);
-        return { rows: [], errorMessage: err?.message || String(err) };
-    }
+        const rows=await analyticsRows('posts','id,user_id,title,body,category,created_at,image_url,hashtags,status,ai_moderation_reason,ai_moderation_flags',q=>q.in('status',['pending','published','rejected']));
+        const people=await adminPeopleFor(rows.map(r=>r.user_id));
+        rows.forEach(r=>r.user=people.get(r.user_id));
+        rows.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+        return {rows,errorMessage:''};
+    } catch(err) {return {rows:[],errorMessage:err.message||String(err)};}
 }
 
-function renderPendingPostsList(posts) {
+function renderPendingPostsList(allPosts,errorMessage='') {
     const container = document.getElementById('pendingPostsList');
     if (!container) return;
 
-    if (!posts || posts.length === 0) {
-        container.innerHTML = '<p class="empty">No posts pending approval.</p>';
+    const posts=adminToolPage('pendingPostsList',allPosts,[['pending','Pending'],['approved','Approved / published'],['rejected','Rejected'],['all','All']],postQueueStatus,postQueueSearch,()=>renderPendingPostsList(allPosts,errorMessage));
+    if (!posts.length) {
+        container.innerHTML = `<p class="empty">${escapeHtml(errorMessage?'Could not load posts: '+errorMessage:'No matching posts.')}</p>`;
         return;
     }
 
     container.innerHTML = posts.map(post => {
         const user = post.user || {};
         const authorName = user.full_name || user.username || 'Unknown User';
-        const authorEmail = user.email || '';
+        const authorHandle = adminUsername(user);
         const authorCourse = user.course || '';
         const category = post.category || 'general';
-        const imageHtml = post.image_url ? `<img src="${post.image_url}" alt="Post image" class="post-image-preview">` : '';
-        const excerpt = post.body ? post.body.substring(0, 150) + (post.body.length > 150 ? '...' : '') : '';
+        const imageHtml = post.image_url ? `<img src="${escapeHtml(post.image_url).replace(/"/g,'&quot;')}" alt="Post image" class="post-image-preview">` : '';
+        const excerpt = post.body || ''; // Full content available for moderation and search.
         const aiFlags = Array.isArray(post.ai_moderation_flags)
             ? post.ai_moderation_flags.filter((flag) => typeof flag === 'string' && flag.trim())
             : [];
@@ -1968,7 +2008,7 @@ function renderPendingPostsList(posts) {
                 <div class="post-header">
                     <div class="post-author">
                         <strong>${escapeHtml(authorName)}</strong>
-                        <span class="post-author-email">${escapeHtml(authorEmail)}</span>
+                        <span class="post-author-email">${escapeHtml(authorHandle)}</span>
                         ${authorCourse ? `<span class="post-author-course">• ${escapeHtml(authorCourse)}</span>` : ''}
                     </div>
                     <div class="post-meta">
@@ -1981,10 +2021,11 @@ function renderPendingPostsList(posts) {
                 ${excerpt ? `<p class="post-excerpt">${escapeHtml(excerpt)}</p>` : ''}
                 ${post.hashtags ? `<div class="post-hashtags">${escapeHtml(post.hashtags)}</div>` : ''}
                 ${aiReviewHtml}
-                <div class="post-actions">
+                <p class="row-meta"><strong>Status:</strong> ${escapeHtml(postQueueStatus(post) === 'approved' ? 'Published' : postQueueStatus(post))}</p>
+                ${postQueueStatus(post) === 'pending' ? `<div class="post-actions">
                     <button type="button" class="btn-approve" data-post-id="${post.id}">Approve</button>
                     <button type="button" class="btn-reject" data-post-id="${post.id}">Reject</button>
-                </div>
+                </div>` : ''}
             </article>
         `;
     }).join('');
@@ -2000,7 +2041,7 @@ function renderPendingPostsList(posts) {
 
 async function approvePost(postId) {
     try {
-        const { error } = await supabase
+        const { data, error } = await supabase
             .from('posts')
             .update({
                 status: 'published',
@@ -2008,13 +2049,17 @@ async function approvePost(postId) {
                 ai_moderation_flags: [],
                 updated_at: new Date().toISOString()
             })
-            .eq('id', postId);
+            .eq('id', postId)
+            .eq('status', 'pending')
+            .select('id,user_id,title')
+            .maybeSingle();
 
         if (error) throw error;
+        if (!data) { await loadAdminDashboard(); return; }
 
         await notifyApprovedRepostOwner(postId);
 
-        recordActivityAction('Post approved');
+        recordActivityAction('Post approved',data.user_id,data.title);
         showAppAlert('Post Approved', 'The post has been approved and is now visible to users.', 'success');
         await loadAdminDashboard();
     } catch (err) {
@@ -2070,8 +2115,8 @@ async function notifyApprovedRepostOwner(postId) {
 }
 
 async function rejectPost(postId) {
-    const reason = prompt('Please provide a reason for rejection (optional):');
-    if (reason === null) return; // admin cancelled the prompt
+    const reason = await confirmPostRejection();
+    if (reason === null) return;
 
     try {
         // Grab the author first so we can notify them
@@ -2081,19 +2126,21 @@ async function rejectPost(postId) {
             .eq('id', postId)
             .maybeSingle();
 
-        const { error } = await supabase
+        const { data: changed,error } = await supabase
             .from('posts')
             .update({
                 status: 'rejected',
                 updated_at: new Date().toISOString()
             })
-            .eq('id', postId);
+            .eq('id', postId).eq('status','pending').select('id').maybeSingle();
 
         if (error) throw error;
+        if (!changed) {await loadAdminDashboard();return;}
 
+        let notificationError=null;
         if (post?.user_id) {
             const titlePreview = post.title ? ` "${String(post.title).substring(0, 60)}"` : '';
-            await supabase.from('notifications').insert({
+            const result=await supabase.from('notifications').insert({
                 user_id: post.user_id,
                 actor_id: currentUser?.id || null,
                 type: 'post_rejected',
@@ -2101,11 +2148,12 @@ async function rejectPost(postId) {
                 message: `Your post${titlePreview} was reviewed and not approved.${reason ? ` Reason: ${reason}` : ' You may edit and resubmit it.'}`,
                 is_read: false,
                 post_id: postId
-            }).then(() => {}, () => {});
+            });
+            notificationError=result.error;
         }
 
-        recordActivityAction('Post rejected');
-        showAppAlert('Post Rejected', 'The post has been rejected and the student has been notified.', 'success');
+        recordActivityAction('Post rejected',post?.user_id,post?.title);
+        showAppAlert('Post Rejected', notificationError?'The post was rejected, but the notification could not be sent.':'The post has been rejected and the student has been notified.', notificationError?'info':'success');
         await loadAdminDashboard();
     } catch (err) {
         console.error('Error rejecting post:', err);
@@ -2117,16 +2165,12 @@ let reportedAccountsPage = 0;
 
 function renderReportedAccountsSection(result) {
     const list = document.getElementById('reportedAccountsList');
-    const rows = result?.rows || [];
-    const page = pageOfFive('accounts',rows,reportedAccountsPage,index=>{
-        reportedAccountsPage=index;
-        renderReportedAccountsSection(result);
-        list.scrollTop=0;
-    });
-    reportedAccountsPage=page.index;
+    const allRows=result?.rows||[];
+    const rows=adminToolPage('reportedAccountsList',allRows,queueReportOptions,adminStatus,r=>adminSearchText(adminPersonText(r.reported_user),adminPersonText(r.reporter),r.reason,r.details),()=>renderReportedAccountsSection(result));
+    const page={rows};
     list.replaceChildren();
     if (!rows.length) {
-        list.textContent=result?.errorMessage ? 'Could not load account reports. '+result.errorMessage : 'No reported accounts yet.';
+        list.textContent=result?.errorMessage ? 'Could not load account reports. '+result.errorMessage : 'No matching account reports.';
         return;
     }
     list.innerHTML = page.rows
@@ -2171,13 +2215,27 @@ async function dismissAccountReport(report, button) {
         if (error || data?.id !== report.id) {
             throw new Error(error?.message || 'The report may already be gone, or deletion was denied.');
         }
-        recordActivityAction('Dismissed account report · ' + name);
+        recordActivityAction('Dismissed account report',report.reported_user_id,name);
         renderReportedAccountsSection(await loadReportedAccounts());
     } catch (error) {
         showAppAlert('Could not dismiss report', error.message, 'error');
     } finally {
         button.disabled = false;
     }
+}
+
+function confirmPostRejection() {
+    const dialog=document.getElementById('moderationConfirm');
+    const form=dialog.querySelector('form'), reason=document.getElementById('moderationReason');
+    const reasonLabel=document.getElementById('moderationReasonLabel'), submit=document.getElementById('submitModeration');
+    if(dialog.open) return Promise.resolve(null);
+    form.reset();dialog.returnValue='';reason.setCustomValidity('');reason.oninput=null;form.onsubmit=null;
+    document.getElementById('moderationTitle').textContent='Reject post?';
+    document.getElementById('moderationDescription').textContent='The post will stay unpublished. You may include a reason in the notification to the author.';
+    reasonLabel.textContent='Reason for rejection (optional)';reasonLabel.hidden=reason.hidden=false;reason.required=false;
+    submit.textContent='Reject post';submit.className='btn-danger';
+    document.getElementById('cancelModeration').onclick=()=>dialog.close('cancel');
+    return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'?reason.value.trim():null),{once:true});dialog.showModal();reason.focus();});
 }
 
 function confirmAccountAction(action, name, days) {
@@ -2257,7 +2315,7 @@ async function openAccountReview(report) {
                 const {data:updated,error:failure}=await supabase.from('users')
                     .update({is_suspended:action!=='lift',suspended_until:until}).eq('id',id).select(fields).maybeSingle();
                 if(failure || !updated)throw new Error(failure?.message || 'Account update could not be confirmed.');
-                recordActivityAction(label+' · '+name+(reason ? ' · Reason: '+reason : ''));
+                recordActivityAction(label,id,name);
                 if(isCurrent())state.textContent=formatUserSuspensionLine(updated);
             } catch(err) {if(isCurrent())state.textContent='Update failed. '+err.message;}
             finally {if(isCurrent())actions.disabled=false;}
@@ -2267,12 +2325,8 @@ async function openAccountReview(report) {
 
 async function loadFlaggedContent() {
     try {
-        const { data, error } = await supabase
-            .from('flagged_content')
-            .select('id, post_id, comment_id, reported_user_id, content_type, flagged_by, reason, status, created_at')
-            .order('created_at', { ascending: false })
-            .limit(100);
-        if (error) throw error;
+        const data=await analyticsRows('flagged_content','id,post_id,comment_id,reported_user_id,content_type,flagged_by,reason,status,created_at');
+        data.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
         return { rows: data || [], errorMessage: '' };
     } catch (err) {
         return { rows: [], errorMessage: err?.message || 'Unknown error' };
@@ -2293,50 +2347,37 @@ function formatFlagStatusBadge(statusRaw) {
     return `<strong class="flag-status flag-status--${cssKey}">${escapeHtml(label)}</strong>`;
 }
 
-async function renderFlaggedSection(rows, targetId) {
-    const container = document.getElementById(targetId);
-    if (!rows.length) {
-        container.innerHTML = '<p class="empty">No items found.</p>';
-        return;
-    }
-
-    rows.forEach((r) => flaggedRowsById.set(r.id, r));
-
-    const postIds = [...new Set(rows.map((r) => r.post_id).filter(Boolean))];
-    const commentIds = [...new Set(rows.filter((r) => r.content_type === 'comment').map((r) => r.comment_id).filter(Boolean))];
-    let postMap = {};
-    let commentMap = {};
-    if (postIds.length) {
-        const { data: posts } = await supabase
-            .from('posts')
-            .select('id, title, body')
-            .in('id', postIds);
-        (posts || []).forEach((p) => { postMap[p.id] = p; });
-    }
-    if (commentIds.length) {
-        const { data: comments } = await supabase.from('comments').select('id,body').in('id', commentIds);
-        (comments || []).forEach((c) => { commentMap[c.id] = c; });
-    }
-
-    container.innerHTML = rows.map((row) => {
-        const post = postMap[row.post_id] || {};
-        const isComment = row.content_type === 'comment';
-        const snippet = isComment ? (commentMap[row.comment_id]?.body || 'Comment unavailable') : ((post.body || '').slice(0, 180) || 'No body text');
-        return `
-            <article class="row">
-                <p class="row-title">${escapeHtml(isComment ? `Comment on ${post.title || 'post'}` : (post.title || 'Untitled Post'))}</p>
-                <p class="row-meta flag-status-row"><span class="flag-status-prefix">Status:</span> ${formatFlagStatusBadge(row.status)} <span class="flag-meta-sep">•</span> <span class="flag-flagged-at">Flagged: ${escapeHtml(formatDate(row.created_at))}</span></p>
-                <p class="row-text"><strong>Reason:</strong> ${escapeHtml(row.reason || 'No reason provided')}</p>
-                <p class="row-text"><strong>${isComment ? 'Comment' : 'Snippet'}:</strong> ${escapeHtml(snippet.slice(0, 180))}</p>
-                <div class="row-actions">
-                    <button type="button" class="btn-review-flag" data-flag-id="${row.id}">${isComment ? 'Review comment &amp; moderate' : 'Review full post &amp; moderate'}</button>
-                </div>
-            </article>`;
-    }).join('');
+async function renderFlaggedSection(rows,targetId) {
+    const container=document.getElementById(targetId);
+    try {
+        const posts=new Map(),comments=new Map();
+        for(const [table,ids,fields,map] of [
+            ['posts',[...new Set(rows.map(r=>r.post_id).filter(Boolean))],'id,title,body,user_id',posts],
+            ['comments',[...new Set(rows.map(r=>r.comment_id).filter(Boolean))],'id,body,user_id',comments]]) {
+            for(let i=0;i<ids.length;i+=80) {
+                const {data,error}=await supabase.from(table).select(fields).in('id',ids.slice(i,i+80));
+                if(error) throw error;for(const record of data||[])map.set(record.id,record);
+            }
+        }
+        const people=await adminPeopleFor(rows.flatMap(r=>[r.reported_user_id,posts.get(r.post_id)?.user_id,comments.get(r.comment_id)?.user_id]).filter(Boolean));
+        rows.forEach(r=>{
+            const post=posts.get(r.post_id),comment=comments.get(r.comment_id);
+            r.searchTitle=post?.title||'Untitled Post';r.searchBody=r.content_type==='comment'?(comment?.body||'Comment unavailable'):(post?.body||'No body text');
+            r.targetPerson=people.get(r.reported_user_id||comment?.user_id||post?.user_id);flaggedRowsById.set(r.id,r);
+        });
+        renderFlaggedQueue(rows,targetId);
+    } catch(err){container.innerHTML=`<p class="empty">Could not load reported content: ${escapeHtml(err.message)}</p>`;}
+}
+function renderFlaggedQueue(rows,targetId) {
+    const page=adminToolPage(targetId,rows,queueReportOptions,adminStatus,r=>adminSearchText(r.searchTitle,r.searchBody,r.reason,adminPersonText(r.targetPerson)),()=>renderFlaggedQueue(rows,targetId));
+    document.getElementById(targetId).innerHTML=page.length?page.map(row=>{
+        const isComment=row.content_type==='comment';
+        return `<article class="row"><p class="row-title">${escapeHtml(isComment?'Comment on '+row.searchTitle:row.searchTitle)}</p><p class="row-meta">${formatFlagStatusBadge(row.status)} · Flagged: ${escapeHtml(formatDate(row.created_at))} · ${escapeHtml(row.targetPerson?.full_name||adminUsername(row.targetPerson))}</p><p class="row-text"><strong>Reason:</strong> ${escapeHtml(row.reason||'No reason provided')}</p><p class="row-text"><strong>${isComment?'Comment':'Snippet'}:</strong> ${escapeHtml(row.searchBody.slice(0,180))}</p><div class="row-actions"><button type="button" class="btn-review-flag" data-flag-id="${escapeHtml(row.id)}">${isComment?'Review comment &amp; moderate':'Review full post &amp; moderate'}</button></div></article>`;
+    }).join(''):'<p class="empty">No matching reported content.</p>';
 }
 
 // ─── Counselling booking analytics tool ─────────────────────────────────────
-// Date range of the last generated report — also used by CSV/PDF export
+// Date range of the last generated report — also used by Excel/PDF export
 // (see collectToolReport('counselling-analytics') in 6_Admin_Reports.js).
 let gcfsCounsellingAnalyticsRange = null;
 
@@ -2347,119 +2388,161 @@ function counsellingAnalyticsDefaultRange() {
     return { start: iso(start), end: iso(end) };
 }
 
-// Fetch bookings in [start,end] and aggregate per student course.
-// Shared by the modal renderer and the CSV/PDF export path.
-async function collectCounsellingAnalytics(start, end) {
-    const bookings = await analyticsRows(
-        'counselling_bookings',
-        'id,user_id,session_date,time_slot,status,topic,user:users!counselling_bookings_user_id_fkey(course,full_name,username)',
-        q => q.gte('session_date', start).lte('session_date', end)
-    );
-
-    const total = bookings.length;
-    const studentIds = new Set(bookings.map(b => b.user_id).filter(Boolean));
-
-    const byCourse = new Map();
-    bookings.forEach(b => {
-        const course = String(b.user?.course || '').trim() || 'Course not set';
-        if (!byCourse.has(course)) {
-            byCourse.set(course, {
-                course, total: 0, students: new Set(),
-                scheduled: 0, pending: 0, completed: 0, cancelled: 0, rejected: 0
-            });
-        }
-        const g = byCourse.get(course);
+// Group each booking once per view. Rank by currently scheduled appointments.
+function aggregateCounsellingBookings(bookings) {
+    const byDepartment = new Map(), byCourse = new Map();
+    const studentIds = new Set();
+    function add(map, key, booking, department, course) {
+        if (!map.has(key)) map.set(key, { department, course, total: 0, students: new Set(), scheduled: 0, pending: 0, completed: 0, cancelled: 0, rejected: 0, other: 0 });
+        const g = map.get(key);
         g.total++;
-        if (b.user_id) g.students.add(b.user_id);
-        const st = b.status || 'scheduled';
-        if (g[st] !== undefined) g[st]++;
-    });
+        if (booking.user_id) g.students.add(booking.user_id);
+        const st = String(booking.status || 'unknown').toLowerCase();
+        if (['scheduled','pending','completed','cancelled','rejected'].includes(st)) g[st]++;
+        else if (st === 'confirmed' || st === 'booked') g.scheduled++;
+        else g.other++;
+    }
+    for (const b of bookings) {
+        if (b.user_id) studentIds.add(b.user_id);
+        const raw = String(b.user?.course || '').trim();
+        let department = gcDepartmentForCourse(raw);
+        if (department === 'Department not set' && typeof studentDepartment === 'function') {
+            const legacy = studentDepartment(b.user);
+            if (legacy !== 'Unspecified') department = legacy;
+        }
+        const course = caCourseName(raw, department);
+        add(byDepartment, department, b, department, 'All courses');
+        add(byCourse, JSON.stringify([department, course]), b, department, course);
+    }
+    const rank = map => [...map.values()].sort((a,b) => b.scheduled - a.scheduled || b.total - a.total || a.department.localeCompare(b.department) || a.course.localeCompare(b.course));
+    const departments = rank(byDepartment), courses = rank(byCourse);
+    return { total: bookings.length, uniqueStudents: studentIds.size, courseCount: courses.length, departments, courses };
+}
 
-    const groups = [...byCourse.values()].sort((a, b) => b.total - a.total);
-    return { total, uniqueStudents: studentIds.size, courseCount: groups.length, groups };
+async function collectCounsellingAnalytics(start, end) {
+    const bookings = await analyticsRows('counselling_bookings',
+        'id,user_id,session_date,status,user:users!counselling_bookings_user_id_fkey(course)',
+        q => q.gte('session_date', start).lte('session_date', end));
+    return aggregateCounsellingBookings(bookings);
 }
 
 function counsellingAnalyticsRows(data) {
-    return data.groups.map(g => [
-        g.course, g.total, g.students.size,
-        g.scheduled, g.pending, g.completed, g.cancelled, g.rejected
-    ]);
+    return [...data.departments.map(g => ['Department', g]), ...data.courses.map(g => ['Course', g])]
+        .map(([level,g]) => [level, g.department, g.course, g.total, g.students.size, g.scheduled, g.pending, g.completed, g.cancelled, g.rejected, g.other]);
 }
 
-const COUNSELLING_ANALYTICS_HEADERS = [
-    'Course / Department', 'Bookings', 'Students',
-    'Scheduled', 'Pending', 'Completed', 'Cancelled', 'Rejected'
-];
+const COUNSELLING_ANALYTICS_HEADERS = ['Level','Department','Course','Total bookings','Students','Scheduled / booked','Pending','Completed','Cancelled','Rejected','Other'];
 
+// Shared department palette for the on-screen grid and Excel exports.
+const CA_DEPARTMENT_COLORS = {CCS:'FFE2BF', CHTM:'FAD5E8', CAHS:'FFD5D5', CEAS:'D6E7FF', CBA:'FFF1B8'};
+const CA_COLUMNS = [
+    ['department','Department'], ['course','Course / Program'], ['scheduled','Scheduled / booked'],
+    ['pending','Pending'], ['completed','Completed'], ['cancelled','Cancelled'],
+    ['rejected','Rejected'], ['other','Other'], ['total','Total bookings'], ['students','Unique students']
+];
+function caValue(g,key) { return key === 'students' ? g.students.size : g[key]; }
+function caSorted(groups,key,dir) {
+    return [...groups].sort((a,b) => {
+        const x=caValue(a,key), y=caValue(b,key);
+        return dir*(typeof x==='number' ? x-y : String(x).localeCompare(String(y))) ||
+            a.department.localeCompare(b.department) || a.course.localeCompare(b.course);
+    });
+}
+// Use the same course catalogue as profile editing, including courses with no bookings.
+function caCatalogue(department) {
+    return typeof GC_PROGRAMS !== 'undefined'
+        ? (GC_PROGRAMS.find(p => p.college === department)?.courses || []) : [];
+}
+function caCourseName(raw, department) {
+    const prefix = raw.match(/^([A-Z]{2,6})\s*[-–—]\s*(.+)$/i);
+    const name = (prefix && prefix[1].toUpperCase() === department ? prefix[2] : raw).trim();
+    const normalize = value => value.toUpperCase().replace(/\s*[-–—]\s*/g, ' - ');
+    return caCatalogue(department).find(c => normalize(c) === normalize(name)) || name || 'Course not set';
+}
+function caEmptyGroup(department, course) {
+    return {department,course,total:0,students:new Set(),scheduled:0,pending:0,completed:0,cancelled:0,rejected:0,other:0};
+}
+function caAvailableCourses(data, department) {
+    return [...new Set([...caCatalogue(department), ...data.courses.filter(g=>g.department===department).map(g=>g.course)])]
+        .sort((a,b)=>a.localeCompare(b));
+}
+function caDepartmentGroups(data) {
+    const groups = [...data.departments];
+    for (const department of Object.keys(CA_DEPARTMENT_COLORS)) {
+        if (!groups.some(g=>g.department===department)) groups.push(caEmptyGroup(department,'All courses'));
+    }
+    return groups;
+}
 function renderCounsellingAnalytics(data, start, end) {
     const summaryEl = document.getElementById('caSummary');
     const resultsEl = document.getElementById('caResults');
     if (!summaryEl || !resultsEl) return;
-
     const fmt = d => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    summaryEl.innerHTML = `
-        <div class="ca-cards">
-            <div class="ca-card"><span class="ca-num">${data.total}</span><span class="ca-label">Total bookings</span></div>
-            <div class="ca-card"><span class="ca-num">${data.uniqueStudents}</span><span class="ca-label">Unique students</span></div>
-            <div class="ca-card"><span class="ca-num">${data.courseCount}</span><span class="ca-label">Courses</span></div>
-            <div class="ca-card"><span class="ca-num ca-range">${fmt(start)} – ${fmt(end)}</span><span class="ca-label">Date range</span></div>
-        </div>`;
-
-    if (!data.groups.length) {
-        resultsEl.innerHTML = '<p class="row-meta">No bookings found in that date range.</p>';
-        return;
+    summaryEl.innerHTML = `<div class="ca-sheet-caption"><strong>${fmt(start)} – ${fmt(end)}</strong><span>${data.total} bookings · ${data.uniqueStudents} unique students</span></div>`;
+    const state = { department:null, course:null, metric:null, sorts:{department:{key:'scheduled',dir:-1},course:{key:'scheduled',dir:-1}} };
+    const departments=caDepartmentGroups(data);
+    function draw() {
+        const table = (groups, level) => {
+            const isCourse=level==='course', sort=state.sorts[level];
+            const columns=CA_COLUMNS.filter(([key])=>isCourse || key!=='course');
+            const sorted=caSorted(groups,sort.key,sort.dir);
+            return `<div class="ca-table-wrap" tabindex="0" aria-label="Scrollable ${level} table"><table class="ca-table ca-sheet"><thead><tr>${columns.map(([key,label])=>`<th scope="col" aria-sort="${sort.key===key?(sort.dir===1?'ascending':'descending'):'none'}"><button type="button" data-ca-sort="${key}" data-ca-level="${level}">${label}<span aria-hidden="true">${sort.key===key?(sort.dir===1?'▲':'▼'):'↕'}</span></button></th>`).join('')}</tr></thead><tbody>${sorted.map(g=>{
+                const color=Object.hasOwn(CA_DEPARTMENT_COLORS,g.department)?g.department:'unknown';
+                return `<tr class="ca-dept-${color}"${!isCourse && state.department===g.department?' data-selected="true"':''}>${columns.map(([key,label])=>{
+                    const value=caValue(g,key);
+                    const clickable=!isCourse;
+                    const selected=clickable && state.department===g.department && (state.metric===key || (key==='department' && !state.metric));
+                    return `<td class="${typeof value==='number'?'ca-sheet-number':''}">${clickable?`<button type="button" class="ca-cell" data-ca-department="${escapeHtml(g.department)}" data-ca-metric="${key}" aria-pressed="${selected}" title="View ${escapeHtml(g.department)} course breakdown: ${label}">${escapeHtml(String(value))}</button>`:escapeHtml(String(value))}</td>`;
+                }).join('')}</tr>`;
+            }).join('') || `<tr><td colspan="${columns.length}">No matching course records.</td></tr>`}</tbody></table></div>`;
+        };
+        const metric=state.metric;
+        const available=state.department?caAvailableCourses(data,state.department):[];
+        let courses=data.courses.filter(g=>(!state.department || g.department===state.department) && (!state.course || g.course===state.course) && (!metric || caValue(g,metric)>0));
+        if (state.department && state.course && !courses.length && !metric) courses=[caEmptyGroup(state.department,state.course)];
+        const label=CA_COLUMNS.find(([key])=>key===metric)?.[1];
+        const option=(value,text,selected)=>`<option value="${escapeHtml(value)}"${selected?' selected':''}>${escapeHtml(text)}</option>`;
+        const departmentOptions=[...new Set(departments.map(g=>g.department))].sort((a,b)=>a.localeCompare(b));
+        resultsEl.innerHTML=`<h3>Department scheduling</h3><p class="row-meta">Click a column heading to sort. Click a department or count to see its course breakdown. Scheduled excludes cancelled bookings.</p>${table(departments,'department')}
+            <div class="ca-detail-header"><h3>Course breakdown${state.department?' — '+escapeHtml(state.department):''}${state.course?' / '+escapeHtml(state.course):''}${label?' / '+label:''}</h3>${state.department?'<button type="button" class="btn-secondary" data-ca-clear>Show all departments</button>':''}</div>
+            <div class="ca-course-filters" aria-label="Course breakdown filters">
+                <label for="caDepartmentFilter">Department<select id="caDepartmentFilter">${option('','All departments',!state.department)}${departmentOptions.map(d=>option(d,d,state.department===d)).join('')}</select></label>
+                <label for="caCourseFilter">Course / Program<select id="caCourseFilter"${!state.department?' disabled':''}>${option('',state.department?'All courses':'Select a department first',!state.course)}${available.map(c=>option(c,c,state.course===c)).join('')}</select></label>
+            </div><p class="row-meta" role="status">${state.course?`${courses[0]?.total||0} booking(s) for ${escapeHtml(state.course)} in the selected date range.`:state.department?'Showing '+courses.length+' matching course group(s).':'Showing all course groups.'} The department table above remains an overview.</p>${table(courses,'course')}`;
     }
-
-    const statusPill = (n, cls) => n > 0 ? `<span class="ca-pill ca-pill--${cls}">${n}</span>` : '<span class="ca-pill ca-pill--zero">0</span>';
-    const totals = data.groups.reduce((t, g) => ({
-        total: t.total + g.total,
-        scheduled: t.scheduled + g.scheduled,
-        pending: t.pending + g.pending,
-        completed: t.completed + g.completed,
-        cancelled: t.cancelled + g.cancelled,
-        rejected: t.rejected + g.rejected
-    }), { total: 0, scheduled: 0, pending: 0, completed: 0, cancelled: 0, rejected: 0 });
-
-    resultsEl.innerHTML = `
-        <div class="ca-table-wrap">
-            <table class="ca-table">
-                <thead>
-                    <tr>
-                        <th class="ca-th-rank">#</th>
-                        <th>Course / Department</th>
-                        <th class="ca-num-col">Bookings</th>
-                        <th class="ca-num-col">Students</th>
-                        <th>Status breakdown</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${data.groups.map((g, i) => `
-                        <tr>
-                            <td class="ca-rank">${i + 1}</td>
-                            <td class="ca-course"><strong>${escapeHtml(g.course)}</strong></td>
-                            <td class="ca-num-col"><strong>${g.total}</strong></td>
-                            <td class="ca-num-col">${g.students.size}</td>
-                            <td class="ca-statuses">
-                                ${statusPill(g.scheduled, 'scheduled')} Scheduled
-                                ${statusPill(g.pending, 'pending')} Pending
-                                ${statusPill(g.completed, 'completed')} Done
-                                ${statusPill(g.cancelled, 'cancelled')} Cancelled
-                                ${statusPill(g.rejected, 'rejected')} Rejected
-                            </td>
-                        </tr>`).join('')}
-                </tbody>
-                <tfoot>
-                    <tr>
-                        <td colspan="2"><strong>Total</strong></td>
-                        <td class="ca-num-col"><strong>${totals.total}</strong></td>
-                        <td class="ca-num-col"><strong>${data.uniqueStudents}</strong></td>
-                        <td class="ca-statuses">
-                            ${statusPill(totals.scheduled, 'scheduled')} ${statusPill(totals.pending, 'pending')} ${statusPill(totals.completed, 'completed')} ${statusPill(totals.cancelled, 'cancelled')} ${statusPill(totals.rejected, 'rejected')}
-                        </td>
-                    </tr>
-                </tfoot>
-            </table>
-        </div>`;
+    resultsEl.onchange = event => {
+        const field=event.target;
+        if(field.id==='caDepartmentFilter') {
+            state.department=field.value||null; state.course=null; state.metric=null;
+        } else if(field.id==='caCourseFilter') {
+            state.course=field.value||null; state.metric=null;
+        } else return;
+        const id=field.id;
+        draw();
+        document.getElementById(id)?.focus();
+    };
+    resultsEl.onclick = event => {
+        const button=event.target.closest('button');
+        if (!button || !resultsEl.contains(button)) return;
+        const {caSort,caLevel,caDepartment,caMetric}=button.dataset;
+        if (caSort) {
+            const sort=state.sorts[caLevel];
+            sort.dir=sort.key===caSort?-sort.dir:(['department','course'].includes(caSort)?1:-1);
+            sort.key=caSort;
+        } else if (caDepartment) {
+            state.department=caDepartment;
+            state.course=null;
+            state.metric=caMetric==='department'?null:caMetric;
+            if(state.metric) state.sorts.course={key:state.metric,dir:-1};
+        } else if (button.hasAttribute('data-ca-clear')) {state.department=null;state.course=null;state.metric=null;}
+        else return;
+        const key=button.dataset.caSort, level=button.dataset.caLevel;
+        draw();
+        if(key) resultsEl.querySelector(`[data-ca-sort="${key}"][data-ca-level="${level}"]`)?.focus();
+        else if(caDepartment) [...resultsEl.querySelectorAll('[data-ca-department]')].find(b=>b.dataset.caDepartment===caDepartment && b.dataset.caMetric===caMetric)?.focus();
+        else resultsEl.querySelector('[data-ca-sort]')?.focus();
+    };
+    draw();
 }
 
 async function generateCounsellingAnalytics() {

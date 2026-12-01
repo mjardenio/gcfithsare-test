@@ -3,7 +3,7 @@ alter table public.flagged_content
     add column if not exists content_type text not null default 'post',
     add column if not exists comment_id uuid references public.comments(id) on delete set null,
     add column if not exists reported_user_id uuid references public.users(id) on delete set null;
-
+ 
 create index if not exists flagged_content_comment_id_idx
     on public.flagged_content (comment_id)
     where comment_id is not null;

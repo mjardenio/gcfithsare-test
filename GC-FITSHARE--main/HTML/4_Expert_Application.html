@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head> 
-    <meta charset="UTF-8">
+    <meta charset="UTF-8"> 
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="theme-color" content="#098084">
@@ -125,7 +125,7 @@
                             </div>
                             <div class="form-group">
                                 <label for="fullName">Full Name <span class="required">*</span></label>
-                                <input type="text" id="fullName" required>
+                                <input type="text" id="fullName" readonly class="readonly-field" required>
                             </div>
                         </div>
 
@@ -157,37 +157,32 @@
                             </div>
                             <div class="form-group">
                                 <label for="yearsExperience">Years of Experience</label>
-                                <input type="number" id="yearsExperience" min="0" max="60" placeholder="e.g. 3">
+                                <input type="number" id="yearsExperience" min="0" max="60" step="1" placeholder="e.g. 3">
+                                <small class="input-helper">Total years working or practicing in your career or field of expertise.</small>
                             </div>
                         </div>
 
                         <div class="form-row">
                             <div class="form-group">
                                 <label for="appCollege">College <span class="required">*</span></label>
-                                <select id="appCollege" required>
+                                <select id="appCollege" disabled class="readonly-field">
                                     <option value="">Select college…</option>
                                 </select>
                             </div>
                             <div class="form-group">
                                 <label for="appCourse">Course / Program <span class="required">*</span></label>
-                                <select id="appCourse" required>
+                                <select id="appCourse" disabled class="readonly-field">
                                     <option value="">Select a college first…</option>
                                 </select>
                             </div>
                         </div>
 
+                        <p class="input-helper" id="expertProfileHint">Name, college and course are taken from your profile. <a href="/profile">Edit your profile</a> to update them.</p>
+
                         <div class="form-group">
-                            <label for="fieldOfExpertise">Field of Expertise <span class="required">*</span></label>
-                            <select id="fieldOfExpertise" required>
-                                <option value="">Select your area…</option>
-                                <option value="Nutrition">Nutrition</option>
-                                <option value="Fitness / Exercise">Fitness / Exercise</option>
-                                <option value="Mental Wellness">Mental Wellness</option>
-                                <option value="Productivity">Productivity</option>
-                                <option value="General Wellness">General Wellness</option>
-                                <option value="Other">Other (specify below)</option>
-                            </select>
-                            <small class="input-helper">e.g. certificate holder, licensed practitioner, certified trainer</small>
+                            <label for="fieldOfExpertise">Career or Field of Expertise <span class="required">*</span></label>
+                            <textarea id="fieldOfExpertise" rows="4" placeholder="Describe your career, field of expertise, and relevant professional experience..." required></textarea>
+                            <small class="input-helper">Write a paragraph about your professional background or expertise.</small>
                         </div>
 
                         <div class="form-group">
@@ -224,7 +219,10 @@
                         <!-- Expert Terms of Agreement — must scroll to bottom to enable -->
                         <div class="form-group toa-group">
                             <label>Expert Terms of Agreement <span class="required">*</span></label>
-                            <div class="toa-scroll-box" id="toaScrollBox" tabindex="0">
+                            <button type="button" class="btn-secondary" id="toaOpenBtn">Read Expert Terms of Agreement</button>
+                            <dialog id="expertToaDialog" class="expert-toa-dialog" aria-labelledby="expertToaTitle">
+                                <h3 id="expertToaTitle">Expert Terms of Agreement</h3>
+                                <div class="toa-scroll-box" id="toaScrollBox" tabindex="0">
                                 <h4>GC FitShare Wellness Expert Terms of Agreement</h4>
                                 <p>Welcome, and thank you for your interest in becoming a Wellness Expert on GC FitShare. By submitting this application and checking the agreement below, you agree to the following terms:</p>
                                 <ol>
@@ -239,11 +237,16 @@
                                 </ol>
                                 <p class="toa-fineprint">Scroll to the bottom of this agreement to continue.</p>
                             </div>
+                                <div class="expert-toa-actions">
+                                    <button type="button" class="btn-secondary" id="toaCloseBtn">Close</button>
+                                    <button type="button" class="btn-primary" id="toaReadBtn" disabled>I have read the agreement</button>
+                                </div>
+                            </dialog>
                             <label class="toa-agree-label" id="toaAgreeWrap">
                                 <input type="checkbox" id="toaAgree" disabled>
                                 <span>As an applicant I'm willing to abide by this Expert Terms of Agreement and the GC FitShare community guidelines.</span>
                             </label>
-                            <small class="input-helper" id="toaHint">Please scroll through the agreement to enable this checkbox.</small>
+                            <small class="input-helper" id="toaHint">Open and read the agreement to enable this checkbox.</small>
                         </div>
 
                         <div class="form-actions">

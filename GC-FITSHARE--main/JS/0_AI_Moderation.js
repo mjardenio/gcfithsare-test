@@ -1,4 +1,4 @@
-/**
+/** 
  * GC FITSHARE — Content moderation client
  *
  * All AI calls run through the Supabase Edge Function `moderate-content`.

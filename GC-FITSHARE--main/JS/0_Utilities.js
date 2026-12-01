@@ -1,11 +1,11 @@
 /**
- * ═══════════════════════════════════════════════════════════════════════════
+ * ═══════════════════════════════════════════════════════════════════════════ 
  * 0_Utilities.js — SHARED LIBRARY (load on every authenticated page before others)
  * ═══════════════════════════════════════════════════════════════════════════  
  *
  * PURPOSE
  *   Single Supabase client, auth helper, HTML safety, dates, notifications,
- *   query helpers, expert/admin badges, and shared delete/endorse logic.
+ *   query helpers, expert/admin badges, and shared delete/endorse logic. 
  *
  * DEPENDS ON
  *   @supabase/supabase-js on `window` (from CDN in each HTML page).
@@ -1741,4 +1741,18 @@ function applyStoredCourseToSelectsElements(collegeSel, courseSel, stored) {
     }
     if (collegeSel) collegeSel.value = '';
     populateCourseSelectOptions(courseSel, '', value);
+}
+
+
+// Department is stored in the canonical course value, e.g. "CCS - BSCS".
+function gcDepartmentForCourse(stored) {
+    const value = String(stored || '').trim();
+    const prefix = value.match(/^([A-Z]{2,6})(?:\s*[-–—]\s*|$)/i);
+    if (prefix && gcProgramByCollege(prefix[1].toUpperCase())) return prefix[1].toUpperCase();
+    const normalized = value.toUpperCase().replace(/\s*[-–—]\s*/g, ' - ');
+    const matches = GC_PROGRAMS.filter(p => p.courses.some(c => {
+        const code = c.toUpperCase().replace(/\s*[-–—]\s*/g, ' - ');
+        return normalized === code || normalized === code.split(' - ')[0];
+    }));
+    return matches.length === 1 ? matches[0].college : 'Department not set';
 }

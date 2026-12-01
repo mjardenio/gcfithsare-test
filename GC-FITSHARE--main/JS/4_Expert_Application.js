@@ -4,7 +4,7 @@
  * ═══════════════════════════════════════════════════════════════════════════
  *
  * PURPOSE 
- *   Multi-step application, file upload, validation; admins see a locked message.
+ *   Multi-step application, file upload, validation; admins see a locked message. 
  *
  * DEPENDS ON
  *   0_Utilities.js, 0_Footer.js (showAppAlert), 0_Alerts.js.
@@ -14,6 +14,7 @@
 
 let supabase;
 let currentUser = null;
+let toaRead = false;
 const MAX_CERT_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 // ─── Initialize ─────────────────────────────────────────────────────────────
@@ -196,9 +197,10 @@ async function loadUserData() {
             .eq('id', currentUser.id)
             .single();
 
+        if (error) throw error;
         if (data) {
             const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null && v !== '') el.value = v; };
-            setVal('username', data.username ? `@${data.username}` : '');
+            setVal('username', data.username ? `@${String(data.username).replace(/^@+/, '')}` : '');
             setVal('fullName', data.full_name);
             setVal('age', data.age);
             setVal('birthday', data.birthday ? String(data.birthday).slice(0, 10) : '');
@@ -208,6 +210,13 @@ async function loadUserData() {
             const courseSel = document.getElementById('appCourse');
             populateCollegeSelectOptions(collegeSel);
             applyStoredCourseToSelectsElements(collegeSel, courseSel, data.course);
+            if (!collegeSel.value) {
+                const department = gcDepartmentForCourse(data.course);
+                if (department !== 'Department not set') {
+                    collegeSel.value = department;
+                    populateCourseSelectOptions(courseSel, department, data.course);
+                }
+            }
         }
     } catch (err) {
         console.error('Error loading user data:', err);
@@ -289,10 +298,6 @@ function setupFormEventListeners() {
     updateCharCounter('whyApply', 'whyApplyCount');
     updateCharCounter('credentials', 'credentialsCount');
 
-    // College → Course cascade
-    document.getElementById('appCollege')?.addEventListener('change', (e) => {
-        populateCourseSelectOptions(document.getElementById('appCourse'), e.target.value, '');
-    });
 
     // Expert Terms of Agreement: checkbox stays disabled until the box is
     // scrolled to the bottom; submit stays disabled until the box is checked.
@@ -301,31 +306,33 @@ function setupFormEventListeners() {
 
 function setupToaScrollGate() {
     const box = document.getElementById('toaScrollBox');
+    const dialog = document.getElementById('expertToaDialog');
     const agree = document.getElementById('toaAgree');
+    const readBtn = document.getElementById('toaReadBtn');
     const submitBtn = document.getElementById('submitBtn');
     const hint = document.getElementById('toaHint');
-    if (!box || !agree) return;
-
-    const enableAgree = () => {
-        if (agree.disabled) {
-            agree.disabled = false;
-            if (hint) hint.textContent = 'Please read and check the agreement to continue.';
-        }
+    if (!box || !agree || !dialog || !readBtn) return;
+    const updateRead = () => {
+        if (dialog.open && box.scrollTop + box.clientHeight >= box.scrollHeight - 8) readBtn.disabled = false;
     };
-    box.addEventListener('scroll', () => {
-        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 8) enableAgree();
-    }, { passive: true });
-    // Keyboard / programmatic scroll fallback
-    box.addEventListener('keydown', (e) => {
-        if (['PageDown', 'End', 'ArrowDown', ' '].includes(e.key)) {
-            setTimeout(() => {
-                if (box.scrollTop + box.clientHeight >= box.scrollHeight - 8) enableAgree();
-            }, 50);
-        }
+    document.getElementById('toaOpenBtn')?.addEventListener('click', () => {
+        dialog.showModal();
+        if (!toaRead) { box.scrollTop = 0; readBtn.disabled = true; }
+        box.focus();
+        requestAnimationFrame(updateRead);
     });
-
+    box.addEventListener('scroll', updateRead, { passive: true });
+    document.getElementById('toaCloseBtn')?.addEventListener('click', () => dialog.close());
+    readBtn.addEventListener('click', () => {
+        if (readBtn.disabled) return;
+        toaRead = true;
+        agree.disabled = false;
+        if (hint) hint.textContent = 'Check the agreement to continue.';
+        dialog.close();
+        agree.focus();
+    });
     agree.addEventListener('change', () => {
-        if (submitBtn) submitBtn.disabled = !agree.checked;
+        if (submitBtn) submitBtn.disabled = !toaRead || !agree.checked;
     });
 }
 
@@ -380,25 +387,37 @@ async function handleFormSubmit(e) {
     submitBtn.textContent = 'Submitting Application...';
 
     try {
-        const fullName = document.getElementById('fullName').value.trim();
+        // Re-read authoritative profile at submit time; never trust locked DOM fields.
+        const { data: profile, error: profileError } = await supabase.from('users')
+            .select('full_name,course,username').eq('id', currentUser.id).single();
+        if (profileError) throw profileError;
+        const fullName = String(profile?.full_name || '').trim();
         const age = parseInt(document.getElementById('age').value);
-        const course = document.getElementById('appCourse').value.trim();
+        const course = String(profile?.course || '').trim();
         const gender = document.getElementById('gender')?.value || '';
         const birthday = document.getElementById('birthday')?.value || '';
         const contactNumber = document.getElementById('contactNumber')?.value.trim() || '';
         const yearsExperience = document.getElementById('yearsExperience')?.value;
-        const fieldOfExpertise = document.getElementById('fieldOfExpertise')?.value || '';
+        const fieldOfExpertise = document.getElementById('fieldOfExpertise')?.value.trim() || '';
         const whyApply = document.getElementById('whyApply').value.trim();
         const credentials = document.getElementById('credentials').value.trim();
         const gdriveLink = document.getElementById('gdriveLink').value.trim();
 
-        if (!document.getElementById('toaAgree')?.checked) {
+        if (!toaRead || !document.getElementById('toaAgree')?.checked) {
             showAppAlert('Agreement Required', 'Please read the Expert Terms of Agreement and check the box to continue.', 'error');
             submitBtn.disabled = false;
             submitBtn.textContent = originalText;
             return;
         }
 
+        if (!fullName || !course || gcDepartmentForCourse(course) === 'Department not set') {
+            showAppAlert('Profile incomplete', 'Please complete your full name, college and course in Edit Profile before applying.', 'error');
+            return;
+        }
+        if (yearsExperience !== '' && yearsExperience != null && (!Number.isInteger(Number(yearsExperience)) || Number(yearsExperience) < 0 || Number(yearsExperience) > 60)) {
+            showAppAlert('Invalid experience', 'Enter a whole number of years in your professional field (0–60).', 'error');
+            return;
+        }
         // Basic validation
         if (!fullName || !age || !course || !whyApply || !credentials || !fieldOfExpertise) {
             showAppAlert('Missing Required Fields', 'Please fill in all required fields (*).', 'error');
@@ -470,7 +489,7 @@ async function handleFormSubmit(e) {
             birthday: birthday || null,
             contact_number: contactNumber || null,
             years_of_experience: (yearsExperience === '' || yearsExperience == null) ? null : parseInt(yearsExperience),
-            expertise_details: fieldOfExpertise === 'Other' ? credentials.slice(0, 500) : null
+            expertise_details: fieldOfExpertise.slice(0, 500)
         };
 
         let { error } = await supabase.from('expert_applications').insert([extendedRow]);
@@ -505,6 +524,8 @@ async function handleFormSubmit(e) {
 
         // Reset form
         document.getElementById('expertForm').reset();
+        toaRead = false;
+        document.getElementById('toaAgree').disabled = true;
         document.getElementById('fileName').textContent = '';
 
         setTimeout(() => {
@@ -515,7 +536,7 @@ async function handleFormSubmit(e) {
         console.error('Application submission error:', error);
         showAppAlert('Submission Failed', 'Failed to submit application. Please try again.\n\nError: ' + (error.message || 'Unknown error'), 'error');
     } finally {
-        submitBtn.disabled = false;
+        submitBtn.disabled = !toaRead || !document.getElementById('toaAgree')?.checked;
         submitBtn.textContent = 'Submit Application';
     }
 }

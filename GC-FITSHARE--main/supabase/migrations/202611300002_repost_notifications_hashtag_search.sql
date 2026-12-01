@@ -2,7 +2,7 @@
 -- existing posts RLS policies. Reposts are omitted from counts so the same
 -- original content is not counted repeatedly.
 create or replace function public.gcfs_search_hashtags(search_term text)
-returns table (hashtag text, post_count bigint)
+returns table (hashtag text, post_count bigint) 
 language sql
 stable
 security invoker

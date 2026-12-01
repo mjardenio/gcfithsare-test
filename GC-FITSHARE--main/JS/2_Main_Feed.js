@@ -1,11 +1,11 @@
 /**
  * ═══════════════════════════════════════════════════════════════════════════
- * 2_Main_Feed.js — HOME FEED (posts, comments, votes, search, notifications)
+ * 2_Main_Feed.js — HOME FEED (posts, comments, votes, search, notifications) 
  * ═══════════════════════════════════════════════════════════════════════════ 
  *
  * PURPOSE  
  *   Main social feed: load posts, filters, create post, AI moderation hook,
- *   comments tree, bookmarks, reports, wellness prompts, recommendations.
+ *   comments tree, bookmarks, reports, wellness prompts, recommendations. 
  *
  * DEPENDS ON 
  *   0_Utilities.js, 0_Footer.js, 0_Alerts.js; optional 0_AI_* for moderation.
@@ -425,6 +425,9 @@ async function openNotificationsModal() {
                 counselling_booking_rejected:     ['View request', '/guidance-counselling'],
                 counselling_booking_cancelled:    ['View booking', '/guidance-counselling'],
                 admin_flagged_post:               ['Open Admin Dashboard', '/admin'],
+                admin_new_post:                   ['Open Admin Dashboard', '/admin'],
+                post_pending_review:              ['View profile', '/profile'],
+                post_approved:                    hasPost ? ['View post', null] : null,
                 admin_reported_account:           ['Open Admin Dashboard', '/admin'],
                 expert_application:               ['Review application', '/admin'],
                 expert_application_result:        ['View application', '/expert-application'],
@@ -2280,49 +2283,33 @@ async function submitComment(postId, button) {
     button.textContent  = 'Posting...';
 
     try {
-        if (typeof analyzeContentWithGemini === 'function') {
-            button.textContent = 'Scanning…';
-            const moderationResult = await analyzeContentWithGemini('', content, [], { contentType: 'comment' });
-            if (!moderationResult.approved) {
-                const flags = Array.isArray(moderationResult.flags) ? moderationResult.flags : [];
-                const scannerDown =
-                    flags.includes('ai_unavailable') ||
-                    flags.includes('moderation_request_error') ||
-                    moderationResult.source === 'edge-function-fallback' ||
-                    moderationResult.source === 'fallback' ||
-                    moderationResult.source === 'edge-function-error';
-                if (scannerDown) {
-                    CustomAlert.show(
-                        'Moderation temporarily unavailable',
-                        'We could not scan your comment right now. Please try again in a few minutes.'
-                    );
-                } else {
-                    CustomAlert.show(
-                        'Comment blocked',
-                        moderationResult.reason || 'This comment does not meet community guidelines.'
-                    );
-                }
-                button.disabled = false;
-                button.textContent = 'Post';
+        button.textContent = 'Checking comment...';
+        const { data: result, error } = await supabase.functions.invoke('moderate-content', {
+            body: {
+                contentType: 'comment_submission',
+                postId,
+                parentCommentId: parentId,
+                body: content
+            }
+        });
+        if (error) {
+            let message = error.message || 'Your comment could not be submitted.';
+            let code = '';
+            try {
+                const response = error.context;
+                const payload = response instanceof Response ? await response.clone().json() : null;
+                if (payload?.error) message = payload.error;
+                code = payload?.code || '';
+            } catch (_) { /* use the function client's safe error message */ }
+            if (code === 'COMMENT_CONTENT_REJECTED') {
+                CustomAlert.show('Comment blocked', message, 'warning');
                 return;
             }
+            throw new Error(message);
         }
+        if (!result?.comment?.id) throw new Error('Your comment could not be confirmed. Please try again.');
 
-        button.textContent = 'Posting...';
-        let payload = { post_id: postId, user_id: currentUser.id, body: content };
-        if (parentId) payload.parent_comment_id = parentId;
-
-        let { data: inserted, error } = await supabase.from('comments').insert(payload).select('id').maybeSingle();
-
-        if (error && parentId && /parent_comment_id/i.test(error.message || '')) {
-            delete payload.parent_comment_id;
-            ({ data: inserted, error } = await supabase.from('comments').insert(payload).select('id').maybeSingle());
-            console.warn('Add parent_comment_id to comments (see SQL/006_comments_parent_id.sql) for threaded replies.');
-        }
-
-        if (error) throw error;
-
-        const newCommentId = inserted?.id || null;
+        const newCommentId = result.comment.id;
 
         setCommentReplyTarget(postId, '', '');
         if (modal) modal.dataset.replyAuthorTag = '';
@@ -2346,7 +2333,7 @@ async function submitComment(postId, button) {
 
     } catch (err) {
         console.error('Comment error:', err);
-        CustomAlert.show('Error', 'Failed to post your comment. Please try again.');
+        CustomAlert.show('Comment not posted', err.message || 'Please try again.');
     } finally {
         button.disabled    = false;
         button.textContent = 'Post';
@@ -2451,14 +2438,7 @@ async function submitRepost() {
             await notifyOriginalPostOwnerOfRepost(original);
             CustomAlert.show('Reposted!', 'The post is now on your feed.');
         } else {
-            if (typeof notifyAllAdmins === 'function') {
-                void notifyAllAdmins({
-                    type: 'admin_new_post',
-                    title: 'Repost awaiting review',
-                    message: `${currentUser?.user_metadata?.username || 'A user'} submitted a repost for review.`
-                });
-            }
-            CustomAlert.show('Repost Submitted for Review', result.reason || 'The AI review requested an administrator check.');
+            CustomAlert.show('Waiting for Admin Approval', result.flags?.includes('ai_unavailable') ? 'AI moderation is temporarily unavailable. Your repost was saved for admin review.' : 'Your repost was flagged for admin review.');
         }
         closeRepostModal();
         if (typeof loadPosts === 'function') await loadPosts();
@@ -2936,23 +2916,12 @@ async function createPost() {
             throw new Error('The moderation service returned an invalid result. Your post was not published; please retry.');
         }
 
-        // Alert admins (toast + sound via the notification system) about the new post
-        if (typeof notifyAllAdmins === 'function' && result.postId && result.status === 'pending') {
-            const authorName = currentUser?.user_metadata?.full_name
-                || currentUser?.user_metadata?.username
-                || currentUser?.email
-                || 'A user';
-            void notifyAllAdmins({
-                type: 'admin_new_post',
-                title: 'New post awaiting review',
-                message: `${authorName} submitted "${(title || '').slice(0, 80)}" in ${selectedCategory || 'General'} for review.`
-            });
-        }
+        // Pending post notifications are created by the database trigger.
 
         if (result.status === 'published') {
             CustomAlert.show('Post Created!', 'Your post has been created successfully and is now visible in the feed.');
         } else {
-            CustomAlert.show('Post Submitted for Review', result.reason || 'The AI review requested an administrator check. Your post will appear after it is approved.');
+            CustomAlert.show('Waiting for Admin Approval', result.flags?.includes('ai_unavailable') ? 'AI moderation is temporarily unavailable. Your post was saved for admin review.' : 'Your post was flagged for admin review and will appear after approval.');
         }
         document.getElementById('createPostModal').classList.add('hidden');
         resetPostForm();

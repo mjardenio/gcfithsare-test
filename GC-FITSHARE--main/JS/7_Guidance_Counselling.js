@@ -11,7 +11,10 @@ let currentMonth = new Date();
 let selectedDate = null;
 let selectedTime = null;
 let unavailableDatesSet = new Set();
+let unavailableDatesLoadFailed = true;
 let bookedSlotsForDate = new Set();
+let bookedSlotsLoadFailed = false;
+let slotAvailabilityRequestId = 0;
 let adminBookingsCache = [];
 let isRecordingWalkIn = false;
 
@@ -56,11 +59,11 @@ async function initGuidanceCounselling() {
         setupEventListeners();
 
         // Prevent picking past dates
-        const today = new Date().toISOString().split('T')[0];
-        const sessionDateInput = document.getElementById('sessionDate');
+        const today = getManilaDateString();
+        const todayParts = getManilaDateParts();
+        currentMonth = new Date(todayParts.year, todayParts.month - 1, 1, 12);
         const unavailableDateInput = document.getElementById('unavailableDate');
         const unavailableTimeDateInput = document.getElementById('unavailableTimeDate');
-        if (sessionDateInput) sessionDateInput.min = today;
         if (unavailableDateInput) unavailableDateInput.min = today;
         if (unavailableTimeDateInput) unavailableTimeDateInput.min = today;
         initializeWalkInTimeOptions();
@@ -73,6 +76,7 @@ async function initGuidanceCounselling() {
         // Load sessions
         await loadUserSessions();
         await loadUnavailableDates();
+        renderCalendar();
         maybeNotifyUpcomingSessions();
 
         // Show appropriate view
@@ -87,6 +91,9 @@ async function initGuidanceCounselling() {
 
         // Keep student and admin views synchronized in real time
         subscribeToBookingsRealtime();
+        window.setInterval(() => {
+            if (!isAdmin) refreshPastBookingOptions();
+        }, 15_000);
 
     } catch (error) {
         console.error('Error initializing guidance counselling:', error);
@@ -137,15 +144,19 @@ function setupEventListeners() {
         renderCalendar();
     });
 
-    // Date selection
-    document.getElementById('sessionDate')?.addEventListener('change', (e) => {
-        selectedDate = e.target.value;
-        updateBookButton();
-        if (selectedDate) {
-            onSessionDateSelected(selectedDate);
-        } else {
-            resetTimeSlotSelect();
-        }
+    // Custom calendar disables weekends, past dates, and admin-blocked dates.
+    document.getElementById('sessionDatePicker')?.addEventListener('click', () => {
+        const calendar = document.getElementById('bookingCalendar');
+        if (!calendar) return;
+        const isOpening = calendar.classList.contains('hidden');
+        calendar.classList.toggle('hidden', !isOpening);
+        document.getElementById('sessionDatePicker').setAttribute('aria-expanded', String(isOpening));
+        if (isOpening) renderCalendar();
+    });
+    document.getElementById('bookingCalendar')?.addEventListener('click', event => event.stopPropagation());
+    document.addEventListener('click', event => {
+        if (event.target.closest('.date-selection')) return;
+        closeBookingCalendar();
     });
 
     // Time selection
@@ -351,25 +362,24 @@ function renderCalendar() {
     
     // Days of the month
     for (let day = 1; day <= daysInMonth; day++) {
-        const date = new Date(year, month, day);
-        const isToday = date.toDateString() === new Date().toDateString();
-        const isPast = date < new Date(new Date().setHours(0, 0, 0, 0));
-        const isWeekend = date.getDay() === 0 || date.getDay() === 6;
+        const dateKey = dateKeyFromParts(year, month, day);
+        const isToday = dateKey === getManilaDateString();
+        const isUnavailable = isUnavailableBookingDate(dateKey);
         
         let classes = 'calendar-day';
         if (isToday) classes += ' today';
-        if (isPast || isWeekend) classes += ' disabled';
-        if (selectedDate === date.toISOString().split('T')[0]) classes += ' selected';
+        if (isUnavailable) classes += ' disabled';
+        if (selectedDate === dateKey) classes += ' selected';
         
-        html += `<div class="${classes}" data-date="${date.toISOString().split('T')[0]}">${day}</div>`;
+        html += `<button type="button" class="${classes}" data-date="${dateKey}"${isUnavailable ? ' disabled aria-disabled="true"' : ''} aria-label="${dateKey}">${day}</button>`;
     }
     
     grid.innerHTML = html;
     
     // Add click listeners to calendar days
-    grid.querySelectorAll('.calendar-day:not(.empty):not(.disabled)').forEach(day => {
+    grid.querySelectorAll('.calendar-day:not(.empty):not(:disabled)').forEach(day => {
         day.addEventListener('click', (e) => {
-            const date = e.target.dataset.date;
+            const date = e.currentTarget.dataset.date;
             selectDate(date);
         });
     });
@@ -377,11 +387,33 @@ function renderCalendar() {
 
 // Select a date
 function selectDate(date) {
+    if (isUnavailableBookingDate(date)) return;
     selectedDate = date;
+    selectedTime = null;
     document.getElementById('sessionDate').value = date;
+    document.getElementById('sessionDateLabel').textContent = formatBookingDate(date);
+    closeBookingCalendar();
     renderCalendar();
-    loadAvailableTimeSlots(date);
+    resetTimeSlotSelect();
+    const timeSelect = document.getElementById('sessionTime');
+    if (timeSelect) {
+        timeSelect.disabled = true;
+        timeSelect.innerHTML = '<option value="">Checking availability…</option>';
+    }
     updateBookButton();
+    onSessionDateSelected(date);
+}
+
+function clearSessionDateSelection() {
+    selectedDate = null;
+    selectedTime = null;
+    const dateInput = document.getElementById('sessionDate');
+    const dateLabel = document.getElementById('sessionDateLabel');
+    if (dateInput) dateInput.value = '';
+    if (dateLabel) dateLabel.textContent = 'Choose a date';
+    resetTimeSlotSelect();
+    closeBookingCalendar();
+    renderCalendar();
 }
 
 // Load available time slots for a date (legacy calendar-grid layout)
@@ -456,6 +488,39 @@ function formatTimeSlot(time) {
     return `${startDisp}:00 ${startAmpm} - ${endDisp}:00 ${endAmpm}`;
 }
 
+function getManilaDateParts(now = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).formatToParts(now);
+    return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
+}
+
+function getManilaDateString(now = new Date()) {
+    const parts = getManilaDateParts(now);
+    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+function dateKeyFromParts(year, monthIndex, day) {
+    return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function isUnavailableBookingDate(dateKey) {
+    const dayOfWeek = new Date(`${dateKey}T12:00:00+08:00`).getUTCDay();
+    return unavailableDatesLoadFailed || dateKey < getManilaDateString() || dayOfWeek === 0 || dayOfWeek === 6 || unavailableDatesSet.has(dateKey);
+}
+
+function formatBookingDate(dateKey) {
+    return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
+    }).format(new Date(`${dateKey}T12:00:00+08:00`));
+}
+
+function closeBookingCalendar() {
+    document.getElementById('bookingCalendar')?.classList.add('hidden');
+    document.getElementById('sessionDatePicker')?.setAttribute('aria-expanded', 'false');
+}
+
 // ─── Booking slot management (student view) ─────────────────────────────────
 
 // Called when the student picks a date — blocks unavailable dates/weekends and
@@ -468,25 +533,17 @@ async function onSessionDateSelected(date) {
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Date unavailable', 'That date has already passed. Please pick a future date.', 'warning');
         }
-        document.getElementById('sessionDate').value = '';
-        selectedDate = null;
-        selectedTime = null;
-        resetTimeSlotSelect();
-        updateBookButton();
+        clearSessionDateSelection();
         return;
     }
 
     // Check if weekend
-    const dayOfWeek = new Date(date + 'T00:00:00').getDay();
+    const dayOfWeek = new Date(`${date}T12:00:00+08:00`).getUTCDay();
     if (dayOfWeek === 0 || dayOfWeek === 6) {
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Weekend unavailable', 'Counselling sessions are only available Monday through Friday. Please pick a weekday.', 'warning');
         }
-        document.getElementById('sessionDate').value = '';
-        selectedDate = null;
-        selectedTime = null;
-        resetTimeSlotSelect();
-        updateBookButton();
+        clearSessionDateSelection();
         return;
     }
 
@@ -494,21 +551,28 @@ async function onSessionDateSelected(date) {
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Date unavailable', 'That date has been marked unavailable for counselling. Please pick another date.', 'warning');
         }
-        document.getElementById('sessionDate').value = '';
-        selectedDate = null;
-        selectedTime = null;
-        resetTimeSlotSelect();
-        updateBookButton();
+        clearSessionDateSelection();
         return;
     }
     await loadBookedSlotsForDate(date);
+}
+
+function slotOverlapsAny(startTime, existingTimes) {
+    const [hour, minute] = String(startTime).split(':').map(Number);
+    const start = hour * 60 + (minute || 0);
+    return [...existingTimes].some(existing => {
+        const [existingHour, existingMinute] = String(existing).split(':').map(Number);
+        const existingStart = existingHour * 60 + (existingMinute || 0);
+        return start < existingStart + 60 && existingStart < start + 60;
+    });
 }
 
 // Rebuild the time <select>, disabling slots that are pending/scheduled.
 function resetTimeSlotSelect() {
     const select = document.getElementById('sessionTime');
     if (!select) return;
-    select.innerHTML = '<option value="">Select a time slot</option>';
+    select.disabled = true;
+    select.innerHTML = `<option value="">${selectedDate ? 'Checking availability…' : 'Select a date first'}</option>`;
     TIME_SLOTS.forEach(t => {
         const opt = document.createElement('option');
         opt.value = t;
@@ -521,84 +585,79 @@ function resetTimeSlotSelect() {
 
 // Fetch taken slots + admin-blocked times for a date and mark them disabled.
 async function loadBookedSlotsForDate(date) {
-    bookedSlotsForDate = new Set();
+    const requestId = ++slotAvailabilityRequestId;
+    const previousSelection = document.getElementById('sessionTime')?.value || selectedTime;
+    const bookedForDate = new Set();
     const blockedTimes = new Set();
+    bookedSlotsLoadFailed = false;
+    let bookingRowsLoaded = false;
     try {
         // gcfs_booked_slots() exposes only date/time/status so
         // students can see booked slots without reading other bookings.
         const { data: slots, error } = await supabase
             .rpc('gcfs_booked_slots');
 
-        if (!error && Array.isArray(slots)) {
+        if (error) throw error;
+        if (Array.isArray(slots)) {
             slots.forEach(s => {
                 if (String(s.session_date || '') !== date) return;
+                if (s.status && !['pending', 'scheduled'].includes(String(s.status).toLowerCase())) return;
                 const t = String(s.time_slot || '').slice(0, 5);
-                if (t) bookedSlotsForDate.add(t);
+                if (t) bookedForDate.add(t);
             });
-        } else {
-            // Direct query fallback if RPC is unavailable or returns an error
-            const { data: directSlots } = await supabase
-                .from('counselling_bookings')
-                .select('session_date, time_slot, status')
-                .eq('session_date', date)
-                .in('status', ['pending', 'scheduled']);
-            if (directSlots) {
-                directSlots.forEach(s => {
-                    const t = String(s.time_slot || '').slice(0, 5);
-                    if (t) bookedSlotsForDate.add(t);
-                });
-            }
+            bookingRowsLoaded = true;
         }
     } catch (e) {
         console.warn('Could not load booked slots via RPC:', e);
+    }
+    if (!bookingRowsLoaded) {
         try {
-            const { data: directSlots } = await supabase
+            const { data: directSlots, error } = await supabase
                 .from('counselling_bookings')
                 .select('session_date, time_slot, status')
                 .eq('session_date', date)
                 .in('status', ['pending', 'scheduled']);
-            if (directSlots) {
-                directSlots.forEach(s => {
-                    const t = String(s.time_slot || '').slice(0, 5);
-                    if (t) bookedSlotsForDate.add(t);
-                });
-            }
-        } catch (_) {}
+            if (error) throw error;
+            (directSlots || []).forEach(s => bookedForDate.add(String(s.time_slot || '').slice(0, 5)));
+            bookingRowsLoaded = true;
+        } catch (error) {
+            console.warn('Could not load booked slot details:', error);
+        }
     }
 
-    // Admin-blocked time slots for this date (SQL/027 table; ignore if missing)
+    // Admin-blocked time slots for this date.
     try {
-        const { data: blocked } = await supabase
+        const { data: blocked, error } = await supabase
             .from('counselling_unavailable_times')
             .select('time_slot')
             .eq('unavailable_date', date);
+        if (error) throw error;
         (blocked || []).forEach(b => {
             const t = String(b.time_slot || '').slice(0, 5);
             if (t) blockedTimes.add(t);
         });
-    } catch (_) { /* table may not exist yet */ }
+    } catch (error) {
+        console.warn('Could not load unavailable times:', error);
+        bookedSlotsLoadFailed = true;
+    }
+    if (!bookingRowsLoaded) bookedSlotsLoadFailed = true;
 
+    if (selectedDate !== date || requestId !== slotAvailabilityRequestId) return;
+    bookedSlotsForDate = bookedForDate;
     const select = document.getElementById('sessionTime');
-    if (!select) return;
+    if (!select || selectedDate !== date) return;
     select.innerHTML = '<option value="">Select a time slot</option>';
-    const now = new Date();
-    const todayStr = now.toLocaleDateString('en-CA'); // YYYY-MM-DD, local
-    const isToday = date === todayStr;
     let availableCount = 0;
     TIME_SLOTS.forEach(t => {
-        const booked = bookedSlotsForDate.has(t);
-        const blocked = blockedTimes.has(t);
-        let passed = false;
-        if (isToday) {
-            const [h, m] = t.split(':').map(Number);
-            const slotStart = new Date(now);
-            slotStart.setHours(h, m || 0, 0, 0);
-            passed = slotStart.getTime() <= now.getTime();
-        }
-        const unavailable = booked || blocked || passed;
+        const booked = slotOverlapsAny(t, bookedForDate);
+        const blocked = slotOverlapsAny(t, blockedTimes);
+        const passed = isPastBookingDateTime(date, t);
+        const unavailable = booked || blocked || passed || bookedSlotsLoadFailed;
         const opt = document.createElement('option');
         opt.value = t;
-        opt.textContent = booked
+        opt.textContent = bookedSlotsLoadFailed
+            ? `${formatTimeSlot(t)} — Availability could not be checked`
+            : booked
             ? `${formatTimeSlot(t)} — Fully Booked`
             : blocked
                 ? `${formatTimeSlot(t)} — Unavailable`
@@ -616,13 +675,24 @@ async function loadBookedSlotsForDate(date) {
     if (availableCount === 0) {
         const opt = document.createElement('option');
         opt.value = "";
-        opt.textContent = "— All slots are booked for this date —";
+        opt.textContent = bookedSlotsLoadFailed
+            ? '— Availability could not be checked —'
+            : '— No timeslots are available for this date —';
         opt.disabled = true;
         opt.selected = true;
         select.appendChild(opt);
     }
 
-    selectedTime = '';
+    const retainedSelection = previousSelection
+        ? [...select.options].find(option => option.value === previousSelection && !option.disabled)
+        : null;
+    if (retainedSelection) {
+        select.value = previousSelection;
+        selectedTime = previousSelection;
+    } else {
+        selectedTime = '';
+    }
+    select.disabled = false;
     updateBookButton();
 }
 
@@ -711,17 +781,50 @@ function updateBookButton() {
 function isPastBookingDateTime(dateStr, timeStr) {
     if (!dateStr || !timeStr) return false;
     const [h, m] = String(timeStr).split(':').map(Number);
-    const slotStart = new Date(`${dateStr}T${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}:00`);
-    return slotStart.getTime() <= Date.now();
+    const now = getManilaDateParts();
+    const today = `${now.year}-${String(now.month).padStart(2, '0')}-${String(now.day).padStart(2, '0')}`;
+    if (dateStr < today) return true;
+    if (dateStr > today) return false;
+    const slotMinutes = h * 60 + (m || 0);
+        const nowMinutes = now.hour * 60 + now.minute;
+    return slotMinutes < nowMinutes;
+}
+
+function refreshPastBookingOptions() {
+    if (!selectedDate) return;
+    const today = getManilaDateString();
+    if (selectedDate < today) {
+        clearSessionDateSelection();
+        return;
+    }
+    if (selectedDate !== today) return;
+    const select = document.getElementById('sessionTime');
+    if (!select) return;
+
+    [...select.options].forEach(option => {
+        if (!option.value || option.disabled || !isPastBookingDateTime(selectedDate, option.value)) return;
+        option.disabled = true;
+        option.textContent = `${formatTimeSlot(option.value)} — Passed`;
+    });
+
+    if (selectedTime && isPastBookingDateTime(selectedDate, selectedTime)) {
+        selectedTime = '';
+        select.value = '';
+        updateBookButton();
+    }
 }
 
 // Schedule a session (creates a PENDING booking — admin must approve)
 async function scheduleSession() {
     const btn = document.getElementById('scheduleBtn');
 
-    // Date/time validation — past slots are not bookable
-    if (isPastBookingDateTime(selectedDate, selectedTime)) {
-        CustomAlert.show('Invalid schedule', 'That date and time has already passed. Please pick a future slot.', 'warning');
+    // Recheck constraints for keyboard/programmatic submissions.
+    if (!selectedDate || !selectedTime || document.getElementById('sessionDate')?.value !== selectedDate) {
+        CustomAlert.show('Incomplete schedule', 'Choose an available date and time before booking.', 'warning');
+        return;
+    }
+    if (isUnavailableBookingDate(selectedDate) || isPastBookingDateTime(selectedDate, selectedTime)) {
+        CustomAlert.show('Invalid schedule', 'That date or time is unavailable. Please choose an available future slot.', 'warning');
         return;
     }
 
@@ -760,31 +863,34 @@ async function scheduleSession() {
     btn.textContent = 'Scheduling...';
 
     try {
-        // Double-booking guard: re-check the slot is still free
-        let clash = [];
+        // Friendly early check. The database trigger repeats this atomically
+        // under a per-day lock, so simultaneous requests cannot both succeed.
+        let clash = false;
         try {
             const { data: bookedRows, error: rpcErr } = await supabase
                 .rpc('gcfs_booked_slots');
 
             if (!rpcErr && bookedRows) {
-                clash = (bookedRows || []).filter(r =>
-                    String(r.session_date || '') === selectedDate &&
-                    String(r.time_slot || '').slice(0, 5) === String(selectedTime || '').slice(0, 5)
-                );
+                const occupied = (bookedRows || [])
+                    .filter(r => String(r.session_date || '') === selectedDate &&
+                        (!r.status || ['pending', 'scheduled'].includes(String(r.status).toLowerCase())))
+                    .map(r => String(r.time_slot || '').slice(0, 5));
+                clash = slotOverlapsAny(selectedTime, occupied);
             } else {
-                const { data: directClash } = await supabase
+                const { data: directClash, error: directError } = await supabase
                     .from('counselling_bookings')
-                    .select('id')
+                    .select('time_slot')
                     .eq('session_date', selectedDate)
-                    .eq('time_slot', selectedTime)
-                    .in('status', ['pending', 'scheduled'])
-                    .limit(1);
-                if (directClash && directClash.length > 0) clash = directClash;
+                    .in('status', ['pending', 'scheduled']);
+                if (directError) throw directError;
+                clash = slotOverlapsAny(selectedTime, (directClash || []).map(r => String(r.time_slot || '').slice(0, 5)));
             }
-        } catch (_) {}
+        } catch (error) {
+            console.warn('Could not pre-check booking overlap; database guard will validate the request:', error);
+        }
 
-        if (clash.length > 0) {
-            CustomAlert.show('Slot no longer available', 'Someone else just booked that time slot. Please pick another time.', 'warning');
+        if (clash) {
+            CustomAlert.show('Slot no longer available', 'That time overlaps an existing appointment. Please pick another time.', 'warning');
             await loadBookedSlotsForDate(selectedDate);
             return;
         }
@@ -861,12 +967,14 @@ async function scheduleSession() {
 
         // Reset form
         document.getElementById('sessionDate').value = '';
+        document.getElementById('sessionDateLabel').textContent = 'Choose a date';
+        closeBookingCalendar();
+        selectedDate = null;
         resetTimeSlotSelect();
         document.getElementById('sessionTopic').value = '';
         document.getElementById('sessionNotes').value = '';
         const confirmBox = document.getElementById('bookingConfirm');
         if (confirmBox) confirmBox.checked = false;
-        selectedDate = null;
         selectedTime = null;
         bookedSlotsForDate = new Set();
 
@@ -880,7 +988,10 @@ async function scheduleSession() {
     } catch (error) {
         console.error('Error scheduling session:', error);
         if (typeof CustomAlert !== 'undefined') {
-            CustomAlert.show('Error', 'Failed to schedule session. Please try again.', 'error');
+            const isConflict = ['23P01', '23505'].includes(String(error.code || '')) || /overlap|already booked|unavailable|already passed/i.test(String(error.message || ''));
+            CustomAlert.show(isConflict ? 'Slot unavailable' : 'Error',
+                isConflict ? 'That slot is no longer available. Please select another date or time.' : 'Failed to schedule session. Please try again.',
+                isConflict ? 'warning' : 'error');
         }
     } finally {
         btn.disabled = false;
@@ -979,14 +1090,17 @@ async function loadUnavailableDates() {
         const { data: dates, error } = await supabase
             .from('counselling_unavailable_dates')
             .select('unavailable_date')
-            .gte('unavailable_date', new Date().toISOString().split('T')[0])
+            .gte('unavailable_date', getManilaDateString())
             .order('unavailable_date', { ascending: true });
 
         if (error) throw error;
 
         unavailableDatesSet = new Set((dates || []).map(d => String(d.unavailable_date)));
+        unavailableDatesLoadFailed = false;
+        renderCalendar();
 
         const datesList = document.getElementById('unavailableDatesList');
+        if (!datesList) return;
         
         if (!dates || dates.length === 0) {
             datesList.innerHTML = '<p class="no-dates">No unavailable dates currently set.</p>';
@@ -1009,6 +1123,8 @@ async function loadUnavailableDates() {
         datesList.innerHTML = html;
 
     } catch (error) {
+        unavailableDatesLoadFailed = true;
+        renderCalendar();
         console.error('Error loading unavailable dates:', error);
     }
 }

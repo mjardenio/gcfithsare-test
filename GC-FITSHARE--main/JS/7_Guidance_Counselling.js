@@ -18,6 +18,7 @@ let slotAvailabilityRequestId = 0;
 const auxiliaryDatePickerMonths = new Map();
 let adminBookingsCache = [];
 let isRecordingWalkIn = false;
+const cancellationRequestsInFlight = new Set();
 
 // Time slots available
 const TIME_SLOTS = [
@@ -27,6 +28,16 @@ const TIME_SLOTS = [
 // Student cancellation policy (see Terms of Agreement)
 const MAX_STUDENT_CANCELLATIONS = 2;
 const MIN_CANCELLATION_NOTICE_HOURS = 4;
+const CANCELLATION_POLICY_WARNINGS = {
+    maximum: {
+        title: 'Maximum Cancellation Limit Reached',
+        message: 'You have reached the maximum number of allowed appointment cancellations. You can no longer cancel another scheduled appointment.'
+    },
+    notice: {
+        title: 'Cancellation Not Allowed',
+        message: 'You cannot cancel this scheduled appointment because it is less than 4 hours before your scheduled meeting.'
+    }
+};
 // A student may only be declined twice — after that they must contact the office.
 const MAX_STUDENT_REJECTIONS = 2;
 
@@ -1382,22 +1393,10 @@ async function loadUserSessions() {
 
             const st = session.status || 'scheduled';
 
-            // Per-card cancel eligibility (same rules as cancelSession)
             let cancelBtn = '';
             if (!['cancelled', 'completed', 'rejected'].includes(st)) {
-                let disabledReason = '';
-                if (cancellationsLeft <= 0) {
-                    disabledReason = 'title="No cancellations remaining"';
-                } else if (st === 'scheduled') {
-                    const [ch, cm] = String(session.time_slot || '0:0').split(':').map(Number);
-                    const apptStart = new Date(`${session.session_date}T${String(ch).padStart(2, '0')}:${String(cm || 0).padStart(2, '0')}:00`);
-                    if ((apptStart.getTime() - Date.now()) / 3600000 < MIN_CANCELLATION_NOTICE_HOURS) {
-                        disabledReason = `title="Cancellations must be made at least ${MIN_CANCELLATION_NOTICE_HOURS} hours before the session"`;
-                    }
-                }
-                cancelBtn = disabledReason
-                    ? `<button class="btn-cancel" disabled ${disabledReason}>Cancel Session</button>`
-                    : `<button class="btn-cancel" onclick="cancelSession('${session.id}')">Cancel Session</button>`;
+                // Keep this actionable so restricted attempts can show the specific warning.
+                cancelBtn = `<button class="btn-cancel" onclick="cancelSession('${session.id}')">Cancel Session</button>`;
             }
 
             html += `
@@ -1470,14 +1469,14 @@ async function loadUnavailableDates() {
     }
 }
 
-// How many sessions this student has already cancelled
+// Read the durable cancellation ledger so deleting an old booking cannot restore
+// a student's cancellation quota. The ledger exposes only each student's rows.
 async function countStudentCancellations() {
     try {
         const { count, error } = await supabase
-            .from('counselling_bookings')
+            .from('counselling_student_cancellations')
             .select('id', { count: 'exact', head: true })
-            .eq('user_id', currentUser.id)
-            .eq('status', 'cancelled');
+            .eq('student_id', currentUser.id);
         if (error) return 0;
         return count || 0;
     } catch (_) {
@@ -1485,36 +1484,99 @@ async function countStudentCancellations() {
     }
 }
 
+function counsellingAppointmentStart(session) {
+    const date = String(session?.session_date || '');
+    const [hourRaw, minuteRaw] = String(session?.time_slot || '').split(':');
+    const hour = Number(hourRaw);
+    const minute = Number(minuteRaw || 0);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(hour) || !Number.isInteger(minute)) {
+        return new Date(NaN);
+    }
+    // The counselling schedule is stored in Asia/Manila local time (UTC+08:00).
+    return new Date(`${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`);
+}
+
 // Can this booking still be cancelled by the student?
-// Returns { ok: true } or { ok: false, message }.
+// Keep the same priority as the database: count limit first, then the 4-hour rule.
 async function checkCancellationAllowed(session) {
     const used = await countStudentCancellations();
     if (used >= MAX_STUDENT_CANCELLATIONS) {
-        return {
-            ok: false,
-            message: `You have already used all ${MAX_STUDENT_CANCELLATIONS} allowed cancellations. Please attend your session or contact the Guidance Office.`
-        };
+        return { ok: false, code: 'maximum' };
     }
 
     // The 4-hour notice rule applies to confirmed ('scheduled') sessions;
     // pending requests can still be withdrawn freely.
     if ((session.status || 'scheduled') === 'scheduled') {
-        const [h, m] = String(session.time_slot || '0:0').split(':').map(Number);
-        const apptStart = new Date(`${session.session_date}T${String(h).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}:00`);
-        const hoursUntil = (apptStart.getTime() - Date.now()) / 3600000;
-        if (hoursUntil < MIN_CANCELLATION_NOTICE_HOURS) {
-            return {
-                ok: false,
-                message: `Cancellations must be made at least ${MIN_CANCELLATION_NOTICE_HOURS} hours before the session. Please contact the Guidance Office if you cannot attend.`
-            };
+        const appointmentStart = counsellingAppointmentStart(session).getTime();
+        if (Number.isFinite(appointmentStart) && appointmentStart - Date.now() < MIN_CANCELLATION_NOTICE_HOURS * 60 * 60 * 1000) {
+            return { ok: false, code: 'notice' };
         }
     }
 
     return { ok: true, used };
 }
 
+function showCancellationPolicyWarning(code, focusReturnTarget = document.activeElement) {
+    const warning = CANCELLATION_POLICY_WARNINGS[code];
+    if (!warning) return;
+    if (typeof showAppAlert === 'function') showAppAlert(warning.title, warning.message, 'error');
+    else CustomAlert.show(warning.title, warning.message, 'error');
+
+    // Add dialog semantics and a visible red warning mark to the shared
+    // profile-success alert design without introducing a second modal system.
+    const overlay = document.getElementById('custom-alert-overlay');
+    const dialog = overlay?.firstElementChild;
+    const heading = dialog?.querySelector('h3');
+    const message = dialog?.querySelector('p');
+    const closeButton = dialog?.querySelector('#close-custom-alert');
+    if (!overlay || !dialog || !heading || !message || !closeButton) return;
+
+    const returnFocusTo = focusReturnTarget;
+    dialog.setAttribute('role', 'alertdialog');
+    dialog.setAttribute('aria-modal', 'true');
+    heading.id = 'cancellation-warning-title';
+    message.id = 'cancellation-warning-message';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    dialog.setAttribute('aria-describedby', message.id);
+    overlay.setAttribute('aria-live', 'assertive');
+
+    const warningMark = document.createElement('span');
+    warningMark.textContent = '!';
+    warningMark.setAttribute('aria-hidden', 'true');
+    warningMark.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;margin-right:8px;border-radius:50%;background:#e74c3c;color:#fff;font-size:17px;font-weight:800;vertical-align:middle;';
+    heading.prepend(warningMark);
+    heading.style.display = 'flex';
+    heading.style.alignItems = 'center';
+    heading.style.justifyContent = 'center';
+
+    const restoreFocus = () => window.setTimeout(() => returnFocusTo?.focus?.(), 320);
+    const originalClose = closeButton.onclick;
+    closeButton.onclick = event => {
+        originalClose?.call(closeButton, event);
+        restoreFocus();
+    };
+    overlay.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            CustomAlert.close();
+            restoreFocus();
+        } else if (event.key === 'Tab') {
+            event.preventDefault();
+            closeButton.focus();
+        }
+    });
+    overlay.addEventListener('click', event => {
+        if (event.target === overlay) restoreFocus();
+    });
+    closeButton.focus();
+}
+
 // Cancel a session — requires a reason, enforces the 2x / 4-hour policy
 async function cancelSession(sessionId) {
+    const requestKey = String(sessionId || '');
+    if (!requestKey || cancellationRequestsInFlight.has(requestKey)) return;
+    cancellationRequestsInFlight.add(requestKey);
+    const cancelButton = document.activeElement;
     try {
         const { data: session, error: fetchErr } = await supabase
             .from('counselling_bookings')
@@ -1535,8 +1597,7 @@ async function cancelSession(sessionId) {
 
         const check = await checkCancellationAllowed(session);
         if (!check.ok) {
-            CustomAlert.show('Cannot cancel', check.message, 'warning');
-            await loadUserSessions();
+            showCancellationPolicyWarning(check.code, cancelButton);
             return;
         }
 
@@ -1547,17 +1608,46 @@ async function cancelSession(sessionId) {
             return;
         }
 
-        const { error } = await supabase
-            .from('counselling_bookings')
-            .update({
-                status: 'cancelled',
-                cancel_reason: reason.trim(),
-                cancelled_at: new Date().toISOString(),
-                cancelled_by: currentUser.id
-            })
-            .eq('id', sessionId);
-
-        if (error) throw error;
+        const { data: cancellationResult, error } = await supabase.rpc('gcfs_cancel_counselling_booking', {
+            p_booking_id: String(sessionId),
+            p_cancel_reason: reason.trim()
+        });
+        if (error) {
+            const serverMessage = String(error.message || '');
+            if (/GCFS_MAX_CANCELLATIONS/.test(serverMessage)) {
+                showCancellationPolicyWarning('maximum', cancelButton);
+                return;
+            }
+            if (/GCFS_CANCELLATION_WITHIN_FOUR_HOURS/.test(serverMessage)) {
+                showCancellationPolicyWarning('notice', cancelButton);
+                return;
+            }
+            throw error;
+        }
+        if (!cancellationResult?.ok) {
+            if (cancellationResult?.code === 'maximum') {
+                showCancellationPolicyWarning('maximum', cancelButton);
+                return;
+            }
+            if (cancellationResult?.code === 'notice') {
+                showCancellationPolicyWarning('notice', cancelButton);
+                return;
+            }
+            if (cancellationResult?.code === 'not_cancellable') {
+                CustomAlert.show('Already handled', 'This session can no longer be cancelled.', 'warning');
+                await loadUserSessions();
+                return;
+            }
+            if (cancellationResult?.code === 'reason_required') {
+                CustomAlert.show('Reason required', 'Please provide a reason for cancelling your session.', 'warning');
+                return;
+            }
+            if (cancellationResult?.code === 'not_allowed' || cancellationResult?.code === 'not_found') {
+                CustomAlert.show('Session unavailable', 'This session cannot be cancelled from your account.', 'error');
+                return;
+            }
+            throw new Error('The server could not confirm the cancellation request.');
+        }
 
         await logCounsellingAudit('booking_cancelled', sessionId,
             `Student cancelled — reason: ${reason.trim()}`);
@@ -1574,7 +1664,8 @@ async function cancelSession(sessionId) {
             `${studentDisplayName(currentUser)} cancelled their session on ${dateLabel} at ${formatTime(session.time_slot)}. Reason: ${reason.trim()}`
         )));
 
-        const remaining = MAX_STUDENT_CANCELLATIONS - ((check.used ?? 0) + 1);
+        const cancellationsUsed = Number(cancellationResult.cancellations_used ?? ((check.used ?? 0) + 1));
+        const remaining = Math.max(0, MAX_STUDENT_CANCELLATIONS - cancellationsUsed);
         CustomAlert.show(
             'Session cancelled',
             remaining > 0
@@ -1590,6 +1681,8 @@ async function cancelSession(sessionId) {
         if (typeof CustomAlert !== 'undefined') {
             CustomAlert.show('Error', 'Failed to cancel session. Please try again.', 'error');
         }
+    } finally {
+        cancellationRequestsInFlight.delete(requestKey);
     }
 }
 

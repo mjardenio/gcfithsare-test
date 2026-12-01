@@ -204,6 +204,7 @@ async function maybeShowExpertApplicationPendingBanner() {
 async function loadNotificationBadge() {
     const notificationBtn = document.querySelector('.notification-btn');
     if (!notificationBtn) return;
+    notificationBtn.setAttribute('aria-label', 'Notifications');
 
     const existing = notificationBtn.querySelector('.notification-badge');
     if (existing) existing.remove();
@@ -222,6 +223,7 @@ async function loadNotificationBadge() {
         const badge = document.createElement('span');
         badge.className = 'notification-badge';
         badge.textContent = unread > 99 ? '99+' : String(unread);
+        badge.setAttribute('aria-label', `${unread} unread notifications`);
         badge.style.cssText = `
             position:absolute;
             top:-6px;
@@ -230,7 +232,7 @@ async function loadNotificationBadge() {
             height:18px;
             padding:0 4px;
             border-radius:999px;
-            background:#e74c3c;
+            background:#1dd1a1;
             color:white;
             font-size:10px;
             font-weight:700;

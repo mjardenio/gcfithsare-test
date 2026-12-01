@@ -1259,45 +1259,6 @@ body.dark-mode .time-selection select option:disabled {
   .sidebar-toggle { display: inline-flex; }
 }
 
-/* Inverted primary-button styling, only for Set Availability's time control. */
-#unavailableTimeSlot {
-    box-sizing: border-box;
-    min-width: 190px;
-    padding: 10px 48px 10px 16px;
-    color: var(--primary-color);
-    background-color: #fff;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%231dd1a1' d='M1 1l5 5 5-5' stroke='%231dd1a1' stroke-width='1.5'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 16px center;
-    appearance: none;
-    border: 1px solid var(--primary-color);
-    border-radius: 8px;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: var(--transition);
-}
-
-#unavailableTimeSlot option {
-    color: #000;
-    background-color: #fff;
-}
-
-#unavailableTimeSlot:hover {
-    border-color: var(--primary-color);
-}
-
-#unavailableTimeSlot:focus-visible {
-    border-color: var(--primary-color);
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(29, 209, 161, .2);
-}
-
-#unavailableTimeSlot option:disabled {
-    color: #8a9692;
-}
-
 .booking-badges {
     display: flex;
     align-items: center;
@@ -1736,4 +1697,107 @@ body.dark-mode .time-selection select option:disabled {
     color: var(--text-secondary, #7a8b8a);
     margin: 0 0 14px;
     line-height: 1.5;
+}
+
+/* Reuse the student date picker's field treatment for all Guidance selects. */
+.guidance-select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 12px 40px 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background-color: var(--light-bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    transition: var(--transition);
+}
+
+.guidance-select:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    background-color: var(--card-bg);
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, 0.16);
+}
+
+.time-selection select.guidance-select:focus,
+.topic-selection select.guidance-select:focus,
+.walk-in-form-container select.guidance-select:focus,
+#unavailableTimeSlot.guidance-select:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    background-color: var(--card-bg);
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, 0.16);
+}
+
+.guidance-select:disabled {
+    background-color: #f0f2f2;
+    color: #8a9692;
+    cursor: not-allowed;
+}
+
+.guidance-select option {
+    background: #fff;
+    color: #000;
+}
+
+.guidance-select option:disabled {
+    background: #ecefef;
+    color: #8a9692;
+}
+
+#unavailableTimeSlot.guidance-select {
+    min-height: 44px;
+    width: auto;
+    min-width: 190px;
+    flex: 1 1 190px;
+    padding: 12px 40px 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background-color: var(--light-bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+    background-position: right 14px center;
+    color: var(--primary-color);
+    font-weight: 600;
+}
+
+.walk-in-form-container select.guidance-select {
+    min-height: 44px;
+    padding: 12px 40px 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background-color: var(--light-bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23636e72' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+    background-position: right 14px center;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+body.dark-mode .guidance-select:disabled,
+body.dark-mode .guidance-select option:disabled {
+    background-color: #292d2d;
+    color: #7f8986;
+}
+
+body.dark-mode .guidance-select option {
+    background: #1a1a1a;
+    color: #e0e0e0;
+}
+
+@media (max-width: 768px) {
+    #unavailableTimeSlot.guidance-select {
+        min-width: 0;
+        flex: 1 1 190px;
+    }
 }

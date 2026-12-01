@@ -3929,24 +3929,24 @@ body.dark-mode .comment-replies-cluster[data-nesting-depth="1"] { background: rg
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   DISCORD-STYLE NOTIFICATIONS
-   Dark blurple-accented panel + list rows; toasts stay dark in both themes.
+   GCFITSHARE NOTIFICATIONS
+   White panel with the same green used by the Guidance Counselling buttons.
    ═══════════════════════════════════════════════════════════════════════════ */
 #notificationsModal .modal-content {
-    background: #2b2d31;
-    color: #dbdee1;
+    background: #fff;
+    color: #2d3436;
     border-radius: 16px;
     overflow: hidden;
-    border: 1px solid #1e1f22;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    border: 1px solid #dfe6e9;
+    box-shadow: 0 16px 40px rgba(31, 45, 52, 0.2);
 }
 #notificationsModal .modal-header {
-    background: #1e1f22;
-    border-bottom: 1px solid #3f4147;
+    background: #fff;
+    border-bottom: 1px solid #dfe6e9;
     padding: 14px 18px;
 }
 #notificationsModal .modal-header h2 {
-    color: #fff;
+    color: #2d3436;
     font-size: 16px;
     font-weight: 700;
     display: flex;
@@ -3958,57 +3958,62 @@ body.dark-mode .comment-replies-cluster[data-nesting-depth="1"] { background: rg
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #5865f2;
-    box-shadow: 0 0 8px rgba(88, 101, 242, 0.8);
+    background: var(--primary-color, #1dd1a1);
+    box-shadow: 0 0 8px rgba(29, 209, 161, 0.45);
 }
 #notificationsModal .modal-close {
-    color: #b5bac1;
+    color: #636e72;
     font-size: 22px;
 }
-#notificationsModal .modal-close:hover { color: #fff; }
+#notificationsModal .modal-close:hover,
+#notificationsModal .modal-close:focus-visible {
+    color: var(--primary-color, #1dd1a1);
+    outline-color: var(--primary-color, #1dd1a1);
+}
 #notificationsModal .modal-body {
-    background: #313338;
+    background: #fff;
     padding: 12px;
     max-height: 60vh;
     overflow-y: auto;
 }
 #notificationsModal .modal-body .btn-secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: #dbdee1;
-    border: 1px solid #3f4147;
+    background: #fff;
+    color: var(--primary-color, #1dd1a1);
+    border: 1px solid #dfe6e9;
     border-radius: 6px;
     font-size: 12px;
     font-weight: 600;
 }
 #notificationsModal .modal-body .btn-secondary:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: #fff;
+    background: rgba(29, 209, 161, 0.09);
+    border-color: var(--primary-color, #1dd1a1);
+    color: var(--primary-color, #1dd1a1);
 }
 #notificationsModal .modal-body .btn-primary {
-    background: #5865f2;
+    background: var(--primary-color, #1dd1a1);
     border-radius: 6px;
     font-weight: 600;
 }
-#notificationsModal .modal-body .btn-primary:hover { background: #4752c4; }
+#notificationsModal .modal-body .btn-primary:hover { filter: brightness(.94); }
 
-/* Notification rows — Discord list style */
+/* Unread rows use a pale green tint and accent stripe; read rows stay white. */
 #notificationsModal .notif-card {
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid #3f4147;
-    border-radius: 8px;
+    background: #fff;
+    border: 0;
+    border-bottom: 1px solid #e6ebed;
+    border-radius: 6px;
     padding: 10px 12px;
     margin-bottom: 0;
-    transition: background 0.12s ease;
+    transition: background 0.15s ease;
 }
 #notificationsModal .notif-card:last-child { border-bottom: none; }
-#notificationsModal .notif-card:hover { background: #383a40; }
+#notificationsModal .notif-card:hover { background: #f7fbfa; }
 #notificationsModal .notif-unread {
-    background: rgba(88, 101, 242, 0.14);
-    border-left: none;
+    background: rgba(29, 209, 161, 0.09);
+    border-left: 3px solid var(--primary-color, #1dd1a1);
 }
-#notificationsModal .notif-unread:hover { background: rgba(88, 101, 242, 0.22); }
-#notificationsModal .notif-read { background: transparent; }
+#notificationsModal .notif-unread:hover { background: rgba(29, 209, 161, 0.14); }
+#notificationsModal .notif-read { background: #fff; }
 
 #notificationsModal .notif-card-header {
     display: flex;
@@ -4021,28 +4026,28 @@ body.dark-mode .comment-replies-cluster[data-nesting-depth="1"] { background: rg
     height: 40px;
     flex: 0 0 40px;
     border-radius: 50%;
-    background: rgba(88, 101, 242, 0.18);
-    color: #c9cdfb;
+    background: rgba(29, 209, 161, 0.13);
+    color: var(--primary-color, #1dd1a1);
     display: flex;
     align-items: center;
     justify-content: center;
 }
 #notificationsModal .notif-card-icon svg { width: 20px; height: 20px; }
 #notificationsModal .notif-title {
-    color: #949ba4;
+    color: #636e72;
     font-weight: 500;
 }
 #notificationsModal .notif-unread .notif-title {
-    color: #fff;
+    color: #2d3436;
     font-weight: 700;
 }
 #notificationsModal .notif-message {
-    color: #949ba4;
+    color: #636e72;
     font-size: 13px;
 }
-#notificationsModal .notif-unread .notif-message { color: #dbdee1; }
+#notificationsModal .notif-unread .notif-message { color: #3f4b4f; }
 #notificationsModal .notif-time {
-    color: #80848e;
+    color: #899397;
     font-size: 11px;
     align-self: flex-start;
     padding-top: 2px;
@@ -4056,6 +4061,15 @@ body.dark-mode .comment-replies-cluster[data-nesting-depth="1"] { background: rg
     padding: 5px 12px;
     font-size: 12px;
     border-radius: 6px;
+}
+
+.feed-actions > .notification-btn:first-child {
+    color: var(--primary-color, #1dd1a1);
+}
+.feed-actions > .notification-btn:first-child:hover,
+.feed-actions > .notification-btn:first-child:focus-visible {
+    background: rgba(29, 209, 161, 0.1);
+    outline-color: var(--primary-color, #1dd1a1);
 }
 
 /* Discord-style toast (dark in both themes) */

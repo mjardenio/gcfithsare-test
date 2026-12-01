@@ -324,6 +324,18 @@ body.dark-mode {
     margin-bottom: 20px;
 }
 
+.date-selection {
+    position: relative;
+}
+
+.date-selection-label {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+}
+
 .date-selection label,
 .time-selection label,
 .topic-selection label,
@@ -351,6 +363,121 @@ body.dark-mode {
     box-sizing: border-box;
 }
 
+.session-date-picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 44px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--light-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.session-date-picker:focus-visible,
+.session-date-picker[aria-expanded="true"] {
+    outline: none;
+    border-color: var(--primary-color);
+    background: var(--card-bg);
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, 0.16);
+}
+
+.session-date-caret {
+    margin-left: 12px;
+    color: var(--text-secondary);
+}
+
+.booking-calendar {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: 0;
+    width: min(100%, 360px);
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--card-bg);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+
+.booking-calendar.hidden {
+    display: none;
+}
+
+.booking-calendar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    color: var(--text-primary);
+}
+
+.booking-calendar-header button {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--card-bg);
+    color: var(--primary-color);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.booking-calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.calendar-day-header {
+    padding: 6px 0;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.calendar-day {
+    min-width: 0;
+    aspect-ratio: 1;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+}
+
+.calendar-day:not(:disabled):hover,
+.calendar-day.today {
+    border-color: var(--primary-color);
+}
+
+.calendar-day.selected {
+    background: var(--primary-color);
+    color: #fff;
+}
+
+.calendar-day:disabled {
+    border-color: transparent;
+    background: #f0f2f2;
+    color: #aab2b0;
+    cursor: not-allowed;
+    opacity: .72;
+}
+
+.calendar-day.empty {
+    pointer-events: none;
+}
+
 .date-selection input:focus,
 .time-selection select:focus,
 .topic-selection select:focus,
@@ -369,6 +496,24 @@ body.dark-mode {
     background-repeat: no-repeat;
     background-position: right 14px center;
     padding-right: 36px;
+}
+
+.time-selection select:disabled {
+    color: #8a9692;
+    background-color: #f0f2f2;
+    cursor: not-allowed;
+}
+
+.time-selection select option:disabled {
+    background: #ecefef;
+    color: #8a9692;
+}
+
+body.dark-mode .calendar-day:disabled,
+body.dark-mode .time-selection select:disabled,
+body.dark-mode .time-selection select option:disabled {
+    background: #292d2d;
+    color: #7f8986;
 }
 
 .notes-section textarea {

@@ -1114,53 +1114,40 @@ body.dark-mode {
   .sidebar-toggle { display: inline-flex; }
 }
 
-/* Counselling time selects use the same green as the page's primary buttons. */
-.time-selection select.time-slot-select,
-.walk-in-form select.time-slot-select,
-#unavailableTimeSlot.time-slot-select {
+/* Inverted primary-button styling, only for Set Availability's time control. */
+#unavailableTimeSlot {
+    box-sizing: border-box;
+    min-width: 190px;
+    padding: 10px 16px;
     color: var(--primary-color);
     background-color: #fff;
     border: 1px solid var(--primary-color);
     border-radius: 8px;
-    outline: none;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
 }
 
-.time-selection select.time-slot-select option,
-.walk-in-form select.time-slot-select option,
-#unavailableTimeSlot.time-slot-select option {
+#unavailableTimeSlot option {
     color: var(--primary-color);
     background-color: #fff;
 }
 
-.time-selection select.time-slot-select:hover,
-.time-selection select.time-slot-select:focus,
-.walk-in-form select.time-slot-select:hover,
-.walk-in-form select.time-slot-select:focus,
-#unavailableTimeSlot.time-slot-select:hover,
-#unavailableTimeSlot.time-slot-select:focus {
+#unavailableTimeSlot:hover {
+    background-color: var(--primary-color);
+    color: #fff;
+}
+
+#unavailableTimeSlot:focus-visible {
     border-color: var(--primary-color);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, .2);
 }
 
-.time-selection select.time-slot-select:focus-visible,
-.walk-in-form select.time-slot-select:focus-visible,
-#unavailableTimeSlot.time-slot-select:focus-visible {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 24%, transparent);
-}
-
-.time-selection select.time-slot-select option:disabled,
-.walk-in-form select.time-slot-select option:disabled,
-#unavailableTimeSlot.time-slot-select option:disabled {
+#unavailableTimeSlot option:disabled {
     color: #8a9692;
-}
-
-.walk-in-trigger {
-    color: var(--primary-color);
-}
-
-.walk-in-trigger:hover,
-.walk-in-trigger:focus-visible {
-    color: var(--primary-color);
-    border-bottom-color: var(--primary-color);
 }
 
 .booking-badges {
@@ -1188,27 +1175,23 @@ body.dark-mode {
     color: white;
 }
 
-.walk-in-modal {
-    max-width: 560px;
-}
-
-.walk-in-form .form-group {
+.walk-in-form-container #walkInForm .form-group {
     display: flex;
     flex-direction: column;
     gap: 6px;
     margin: 0 0 16px;
 }
 
-.walk-in-form label,
-.walk-in-form legend {
+.walk-in-form-container label,
+.walk-in-form-container legend {
     color: var(--text-primary);
     font-size: 13px;
     font-weight: 600;
 }
 
-.walk-in-form input:not([type="radio"]),
-.walk-in-form select,
-.walk-in-form textarea {
+.walk-in-form-container input:not([type="radio"]),
+.walk-in-form-container select,
+.walk-in-form-container textarea {
     box-sizing: border-box;
     width: 100%;
     padding: 10px 12px;
@@ -1220,21 +1203,31 @@ body.dark-mode {
     font-size: 14px;
 }
 
-.walk-in-form textarea {
+.walk-in-form-container textarea {
     resize: vertical;
     min-height: 72px;
 }
 
-.walk-in-form input:focus,
-.walk-in-form textarea:focus,
-.walk-in-form select:focus {
+.walk-in-form-container input:not([type="radio"]):focus,
+.walk-in-form-container textarea:focus,
+.walk-in-form-container select:focus {
     border-color: var(--primary-color);
     outline: none;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 20%, transparent);
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, .2);
 }
 
-.walk-in-form [aria-invalid="true"] {
+.walk-in-form-container [aria-invalid="true"] {
     border-color: #d63031 !important;
+}
+
+.walk-in-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 18px;
+}
+
+.walk-in-field-wide {
+    grid-column: 1 / -1;
 }
 
 .walk-in-referral {
@@ -1243,26 +1236,73 @@ body.dark-mode {
     border: 0;
 }
 
-.walk-in-radio {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 3px 0;
+.walk-in-type-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    overflow: hidden;
+    border: 1px solid var(--primary-color);
+    border-radius: 999px;
+    background: #fff;
 }
 
-.walk-in-radio input {
-    accent-color: var(--primary-color);
+.walk-in-segment {
+    position: relative;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.walk-in-segment input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.walk-in-segment span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 8px 14px;
+    background: #fff;
+    color: var(--primary-color);
+    text-align: center;
+    transition: var(--transition);
+}
+
+.walk-in-segment:first-child span {
+    border-radius: 999px 0 0 999px;
+}
+
+.walk-in-segment:last-child span {
+    border-left: 1px solid var(--primary-color);
+    border-radius: 0 999px 999px 0;
+}
+
+.walk-in-segment input:checked + span {
+    background: var(--primary-color);
+    color: #fff;
+}
+
+.walk-in-type-options:focus-within {
+    box-shadow: 0 0 0 3px rgba(29, 209, 161, .2);
+}
+
+.walk-in-segment input:focus-visible + span {
+    outline: 2px solid var(--primary-color);
+    outline-offset: -3px;
 }
 
 .walk-in-referred-by {
     margin: 12px 0 0 !important;
-    padding: 12px;
+    padding: 14px;
     border: 1px solid var(--primary-color);
     border-radius: 8px;
-    background: color-mix(in srgb, var(--primary-color) 7%, white);
+    background: var(--card-bg);
 }
 
 .walk-in-referred-by input {
+    background: #fff !important;
     border-color: var(--primary-color) !important;
 }
 
@@ -1311,7 +1351,9 @@ body.dark-mode {
     .tab-btn { padding: 10px 12px; font-size: 13px; }
     .booking-header { align-items: flex-start; gap: 10px; }
     .booking-badges { align-items: flex-end; }
-    .walk-in-modal { width: min(94vw, 560px); }
+    .walk-in-fields { grid-template-columns: minmax(0, 1fr); }
+    .walk-in-field-wide { grid-column: auto; }
+    #unavailableTimeSlot { min-width: 0; flex: 1 1 190px; }
 }
 @media (max-width: 768px) {
   .main-container { display: flex; min-height: 100dvh; }

@@ -101,7 +101,7 @@
                         <h3>Select Available Date</h3>
                         <p class="form-hint">Choose a date that works best for you. Sessions are available Monday through Friday.</p>
 
-                        <div class="date-selection">
+                        <div class="date-selection guidance-date-control">
                             <span class="date-selection-label">Preferred Date</span>
                             <input type="hidden" id="sessionDate">
                             <button type="button" id="sessionDatePicker" class="session-date-picker" aria-haspopup="dialog" aria-expanded="false" aria-controls="bookingCalendar">
@@ -120,22 +120,26 @@
 
                         <div class="time-selection">
                             <label for="sessionTime">Preferred Time</label>
-                            <select id="sessionTime" class="guidance-select" required disabled>
-                                <option value="">Select a date first</option>
-                            </select>
+                            <div class="guidance-select-wrap">
+                                <select id="sessionTime" class="guidance-select" required disabled>
+                                    <option value="">Select a date first</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div class="topic-selection">
                             <label for="sessionTopic">Topic / Reason for Visit</label>
-                            <select id="sessionTopic" class="guidance-select" required>
-                                <option value="">Select a topic</option>
-                                <option value="academic">Academic Concerns</option>
-                                <option value="personal">Personal Issues</option>
-                                <option value="career">Career Guidance</option>
-                                <option value="mental_health">Mental Health Support</option>
-                                <option value="social">Social / Relationship Issues</option>
-                                <option value="other">Other</option>
-                            </select>
+                            <div class="guidance-select-wrap">
+                                <select id="sessionTopic" class="guidance-select" required>
+                                    <option value="">Select a topic</option>
+                                    <option value="academic">Academic Concerns</option>
+                                    <option value="personal">Personal Issues</option>
+                                    <option value="career">Career Guidance</option>
+                                    <option value="mental_health">Mental Health Support</option>
+                                    <option value="social">Social / Relationship Issues</option>
+                                    <option value="other">Other</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div class="notes-section">
@@ -243,7 +247,21 @@
                         <h3>Set Unavailable Dates</h3>
                         <p class="form-hint">Select dates when counselling sessions are unavailable:</p>
                         <div class="date-picker">
-                            <input type="date" id="unavailableDate" min="">
+                            <div class="guidance-date-control guidance-date-control--admin" data-date-input="unavailableDate">
+                                <input type="hidden" id="unavailableDate" min="">
+                                <button type="button" id="unavailableDatePicker" class="session-date-picker" aria-haspopup="dialog" aria-expanded="false" aria-controls="unavailableDateCalendar">
+                                    <span id="unavailableDateLabel" data-date-label>Choose a date</span>
+                                    <span class="session-date-caret" aria-hidden="true">▾</span>
+                                </button>
+                                <div class="booking-calendar hidden" id="unavailableDateCalendar" role="dialog" aria-label="Choose an unavailable date">
+                                    <div class="booking-calendar-header">
+                                        <button type="button" data-date-prev aria-label="Previous month">‹</button>
+                                        <strong data-date-month></strong>
+                                        <button type="button" data-date-next aria-label="Next month">›</button>
+                                    </div>
+                                    <div class="booking-calendar-grid" data-date-grid role="grid"></div>
+                                </div>
+                            </div>
                             <button class="btn-add-date" id="addUnavailableDate">Add Date</button>
                         </div>
                         <div class="unavailable-list" id="adminUnavailableList"></div>
@@ -251,17 +269,33 @@
                         <h3 style="margin-top:24px;">Block a Specific Time Slot</h3>
                         <p class="form-hint">Block one time slot on a specific date (e.g. when the counsellor is in a meeting):</p>
                         <div class="date-picker">
-                            <input type="date" id="unavailableTimeDate" min="">
-                            <select id="unavailableTimeSlot" class="time-slot-select guidance-select">
-                                <option value="">Select a time</option>
-                                <option value="09:00">9:00 AM - 10:00 AM</option>
-                                <option value="10:00">10:00 AM - 11:00 AM</option>
-                                <option value="11:00">11:00 AM - 12:00 PM</option>
-                                <option value="13:00">1:00 PM - 2:00 PM</option>
-                                <option value="14:00">2:00 PM - 3:00 PM</option>
-                                <option value="15:00">3:00 PM - 4:00 PM</option>
-                                <option value="16:00">4:00 PM - 5:00 PM</option>
-                            </select>
+                            <div class="guidance-date-control guidance-date-control--admin" data-date-input="unavailableTimeDate">
+                                <input type="hidden" id="unavailableTimeDate" min="">
+                                <button type="button" id="unavailableTimeDatePicker" class="session-date-picker" aria-haspopup="dialog" aria-expanded="false" aria-controls="unavailableTimeDateCalendar">
+                                    <span id="unavailableTimeDateLabel" data-date-label>Choose a date</span>
+                                    <span class="session-date-caret" aria-hidden="true">▾</span>
+                                </button>
+                                <div class="booking-calendar hidden" id="unavailableTimeDateCalendar" role="dialog" aria-label="Choose a time-block date">
+                                    <div class="booking-calendar-header">
+                                        <button type="button" data-date-prev aria-label="Previous month">‹</button>
+                                        <strong data-date-month></strong>
+                                        <button type="button" data-date-next aria-label="Next month">›</button>
+                                    </div>
+                                    <div class="booking-calendar-grid" data-date-grid role="grid"></div>
+                                </div>
+                            </div>
+                            <div class="guidance-select-wrap guidance-select-wrap--availability">
+                                <select id="unavailableTimeSlot" class="time-slot-select guidance-select">
+                                    <option value="">Select a time</option>
+                                    <option value="09:00">9:00 AM - 10:00 AM</option>
+                                    <option value="10:00">10:00 AM - 11:00 AM</option>
+                                    <option value="11:00">11:00 AM - 12:00 PM</option>
+                                    <option value="13:00">1:00 PM - 2:00 PM</option>
+                                    <option value="14:00">2:00 PM - 3:00 PM</option>
+                                    <option value="15:00">3:00 PM - 4:00 PM</option>
+                                    <option value="16:00">4:00 PM - 5:00 PM</option>
+                                </select>
+                            </div>
                             <button class="btn-add-date" id="addUnavailableTime">Block Time</button>
                         </div>
                         <div class="unavailable-list" id="adminUnavailableTimesList"></div>
@@ -276,20 +310,36 @@
                         <form id="walkInForm" novalidate>
                             <div class="walk-in-fields">
                                 <div class="form-group">
-                                    <label for="walkInDate">Date *</label>
-                                    <input type="date" id="walkInDate" required>
+                                    <label for="walkInDatePicker">Date *</label>
+                                    <div class="guidance-date-control guidance-date-control--admin" data-date-input="walkInDate">
+                                        <input type="hidden" id="walkInDate">
+                                        <button type="button" id="walkInDatePicker" class="session-date-picker" aria-haspopup="dialog" aria-expanded="false" aria-controls="walkInDateCalendar">
+                                            <span id="walkInDateLabel" data-date-label>Choose a date</span>
+                                            <span class="session-date-caret" aria-hidden="true">▾</span>
+                                        </button>
+                                        <div class="booking-calendar hidden" id="walkInDateCalendar" role="dialog" aria-label="Choose the walk-in visit date">
+                                            <div class="booking-calendar-header">
+                                                <button type="button" data-date-prev aria-label="Previous month">‹</button>
+                                                <strong data-date-month></strong>
+                                                <button type="button" data-date-next aria-label="Next month">›</button>
+                                            </div>
+                                            <div class="booking-calendar-grid" data-date-grid role="grid"></div>
+                                        </div>
+                                    </div>
                                     <small class="walk-in-error" id="walkInDateError"></small>
                                 </div>
                                 <div class="form-group">
                                     <label for="walkInTime">Time *</label>
-                                    <select id="walkInTime" class="guidance-select" required>
-                                        <option value="">Select a time slot</option>
-                                    </select>
+                                    <div class="guidance-select-wrap">
+                                        <select id="walkInTime" class="guidance-select" required>
+                                            <option value="">Select a time slot</option>
+                                        </select>
+                                    </div>
                                     <small class="walk-in-error" id="walkInTimeError"></small>
                                 </div>
                                 <div class="form-group walk-in-field-wide">
                                     <label for="walkInTopic">Topic / Reason for Visit *</label>
-                                    <textarea id="walkInTopic" rows="2" maxlength="500" placeholder="Enter topic or reason for visit" required></textarea>
+                                    <textarea id="walkInTopic" class="guidance-topic-field" rows="2" maxlength="500" placeholder="Enter topic or reason for visit" required></textarea>
                                     <small class="walk-in-error" id="walkInTopicError"></small>
                                 </div>
                                 <div class="form-group walk-in-field-wide">
